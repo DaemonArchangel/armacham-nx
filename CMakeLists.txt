@@ -10,6 +10,36 @@ endif()
 option(REXGLUE_SWITCH_COMPILE_ONLY "Compile ARM64 objects while the Vulkan driver is being built" OFF)
 set(REXSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rexglue-sdk" CACHE PATH "Pinned ReXGlue 0.10 source")
 set(FEAR_GENERATED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/generated/default" CACHE PATH "Locally translated original F.E.A.R. code")
+option(ARMACHAM_NATIVE_PROBE "Compile shared renderer objects without game inputs or NVK archives" OFF)
+
+# Keep the same shared renderer source list and compiler configuration for the
+# asset-free compile probe and the real game target.
+set(ARMACHAM_NATIVE_SOURCES
+    src/native/native_system.cpp
+    src/native/native_renderer.cpp
+    src/native/native_textures.cpp
+    src/native/native_geometry_shaders.cpp)
+
+function(armacham_native_includes target)
+    target_include_directories(${target} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${REXSDK_DIR}/thirdparty/imgui"
+        "${REXSDK_DIR}/src/graphics"
+        "${REXSDK_DIR}/thirdparty/glslang"
+        "${REXSDK_DIR}/thirdparty/xxHash")
+endfunction()
+
+if(ARMACHAM_NATIVE_PROBE)
+    set(REXGLUE_SWITCH_COMPILE_ONLY ON CACHE BOOL "No driver link for probe" FORCE)
+    add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
+    foreach(target IN ITEMS armacham_native_release armacham_native_trace)
+        add_library(${target} OBJECT ${ARMACHAM_NATIVE_SOURCES})
+        armacham_native_includes(${target})
+        rexglue_switch_configure_target(${target} NO_ENTRY GPU_PLUGINS xenos)
+    endforeach()
+    target_compile_definitions(armacham_native_trace PRIVATE ARMACHAM_FRAME_TRACE=1)
+    return()
+endif()
 if(NOT EXISTS "${FEAR_GENERATED_DIR}/sources.cmake")
     message(FATAL_ERROR "Generate F.E.A.R. with the pinned ReXGlue 0.10 tool before cross-compilation.")
 endif()
@@ -47,22 +77,14 @@ set(FEAR_HOST_SOURCES
     src/input/gyro_input.cpp
     src/game/reflections.cpp
     src/game/quality.cpp
-    src/native/native_system.cpp
-    src/native/native_renderer.cpp
-    src/native/native_textures.cpp
-    src/native/native_geometry_shaders.cpp)
+    ${ARMACHAM_NATIVE_SOURCES})
 if(REXGLUE_SWITCH_COMPILE_ONLY)
     add_library(fear_nx OBJECT ${FEAR_HOST_SOURCES})
 else()
     add_executable(fear_nx ${FEAR_HOST_SOURCES})
 endif()
-target_include_directories(fear_nx PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${FEAR_GENERATED_DIR}"
-    "${REXSDK_DIR}/thirdparty/imgui"
-    "${REXSDK_DIR}/src/graphics"
-    "${REXSDK_DIR}/thirdparty/glslang"
-    "${REXSDK_DIR}/thirdparty/xxHash")
+armacham_native_includes(fear_nx)
+target_include_directories(fear_nx PRIVATE "${FEAR_GENERATED_DIR}")
 target_link_libraries(fear_nx PRIVATE fear_nx_tables fear_nx_recomp)
 rexglue_switch_configure_target(fear_nx GPU_PLUGINS xenos)
 if(ARMACHAM_FRAME_TRACE)

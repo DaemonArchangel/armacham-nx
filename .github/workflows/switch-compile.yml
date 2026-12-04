@@ -1,0 +1,56 @@
+name: Armacham Switch compile probe
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'CMakeLists.txt'
+      - 'tools/switch/**'
+      - 'patches/native-vulkan/**'
+      - '.github/workflows/switch-compile.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'CMakeLists.txt'
+      - 'tools/switch/**'
+      - 'patches/native-vulkan/**'
+      - '.github/workflows/switch-compile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: switch-probe-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-objects:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare verified SDK with recursive dependencies
+        run: python3 tools/switch/setup-sdk.py
+      - name: Build pinned Switch toolchain image
+        run: docker build -t armacham-switch-ci -f tools/switch/Dockerfile tools/switch
+      - name: Configure and compile native renderer in both modes
+        shell: bash
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project armacham-switch-ci bash -euo pipefail -c '
+            cmake -S . -B out/native-probe -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_TOOLCHAIN_FILE=/project/tools/switch/toolchain.cmake \
+              -DARMACHAM_NATIVE_PROBE=ON \
+              -DREXGLUE_BUILD_TESTS=OFF
+            # Build the exact object files rather than the SDK link dependencies.
+            # Ninja still respects generated-header and compile-order dependencies.
+            targets=()
+            for mode in release trace; do
+              for source in native_system native_renderer native_textures native_geometry_shaders; do
+                targets+=("CMakeFiles/armacham_native_${mode}.dir/src/native/${source}.cpp.obj")
+              done
+            done
+            cmake --build out/native-probe --parallel 3 --target "${targets[@]}"
+            for object in "${targets[@]}"; do
+              /opt/devkitpro/devkitA64/bin/aarch64-none-elf-readelf -h "out/native-probe/$object" | grep -E "Machine:.*AArch64"
+            done
+          '

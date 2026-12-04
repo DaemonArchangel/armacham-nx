@@ -108,3 +108,20 @@ usable observation, not zero GPU work. Shutdown-only completions can be absent
 from the trace. No changes to existing submission error recovery in this pass.
 The analyzer accepts earlier CSV schemas and reports mean observed GPU span
 only when samples exist. ARM64 and physical device validation are pending.
+
+## Iteration 005: asset-free Switch compile gate
+
+ARMACHAM_NATIVE_PROBE=ON configures a separate object-only project path in
+the existing CMake project. It uses the real native renderer source list,
+SDK usage requirements, and Horizon toolchain. It compiles both the normal
+and trace-enabled versions of native_system, native_renderer,
+native_textures and native_geometry_shaders. It does not compile title
+hooks, translated gameplay, the complete SDK runtime, link an ELF, or
+produce an NRO. It intentionally does not bypass executable checks in the
+normal build path. Use a fresh build directory: probe mode sets the SDK
+compile-only cache option.
+
+The Switch compile workflow prepares the pinned SDK and submodules, builds
+the existing pinned toolchain Dockerfile, builds the eight native objects,
+and checks their ELF architecture. Its CI results remain to be verified.
+Full asset-backed builds still require a legitimate XEX and NVK archives.
