@@ -1,18 +1,27 @@
 name: Armacham game build
 on:
   push:
+    branches: [main]
     paths:
-      - 'tools/switch/setup-codegen.sh'
+      - 'src/**'
+      - 'CMakeLists.txt'
+      - 'fear_xbox360_manifest.toml'
+      - 'tools/switch/**'
+      - 'patches/native-vulkan/**'
+      - 'patches/mesa-switch/**'
       - '.github/workflows/game-build.yml'
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       asset_release_tag:
-        description: 'PRIVATE repository release tag containing your default.xex'
-        required: true
+        description: 'Same-repository release tag containing the authorized default.xex'
+        required: false
+        default: game-input
         type: string
       driver_run_id:
-        description: 'Successful NVK build run ID in this PRIVATE repository'
-        required: true
+        description: 'Successful NVK run ID (blank selects newest available main artifact)'
+        required: false
         type: string
       profiling:
         description: 'Build configuration'
@@ -26,37 +35,110 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: armacham-game-main-${{ inputs.profiling || 'trace' }}
+  cancel-in-progress: true
 jobs:
+  input-check:
+    if: (github.event_name == 'release' && github.event.release.tag_name == 'game-input') || (github.event_name != 'release' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    outputs:
+      available: ${{ steps.discover.outputs.available }}
+      asset_tag: ${{ steps.discover.outputs.asset_tag }}
+      source_sha: ${{ steps.discover.outputs.source_sha }}
+      driver_run: ${{ steps.discover.outputs.driver_run }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ASSET_TAG: ${{ inputs.asset_release_tag || 'game-input' }}
+      REQUESTED_DRIVER_RUN: ${{ inputs.driver_run_id }}
+    steps:
+      - name: Discover supported input and published driver SDK
+        id: discover
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_sha="$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            source_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          fi
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
+          tag_encoded="$(jq -rn --arg tag "$ASSET_TAG" '$tag|@uri')"
+          if ! release="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag_encoded" 2>/tmp/release-error)"; then
+            if [[ "$GITHUB_EVENT_NAME" == push ]] && grep -q 'HTTP 404' /tmp/release-error; then
+              echo "Game input release absent; running codegen CLI validation only."
+              echo "available=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            cat /tmp/release-error >&2
+            exit 1
+          fi
+          if ! jq -e '.assets | any(.name == "default.xex" and .state == "uploaded" and .size == 19251200)' <<< "$release" >/dev/null; then
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              echo "No supported-size default.xex asset; running CLI validation only."
+              echo "available=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "The input release must contain the supported default.xex." >&2
+            exit 1
+          fi
+          candidates="$REQUESTED_DRIVER_RUN"
+          if [[ -z "$candidates" ]]; then
+            candidates="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/nvk-driver.yml/runs?branch=main&status=success&per_page=20" --jq '.workflow_runs[].id')"
+          fi
+          selected=""
+          for id in $candidates; do
+            [[ "$id" =~ ^[0-9]+$ ]] || exit 1
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")"
+            if ! jq -e '.conclusion == "success" and .name == "Armacham NVK driver build" and .head_branch == "main"' <<< "$run" >/dev/null; then
+              continue
+            fi
+            sha="$(jq -r .head_sha <<< "$run")"
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" --jq '.artifacts[] | select(.expired == false) | .name' | grep -Fx "armacham-nvk-sdk-$sha"; then
+              selected="$id"
+              break
+            fi
+          done
+          if [[ -z "$selected" ]]; then
+            echo "No successful unexpired NVK SDK artifact; run the NVK workflow first." >&2
+            exit 1
+          fi
+          [[ "$ASSET_TAG" != *$'\n'* && "$ASSET_TAG" != *$'\r'* ]]
+          echo "asset_tag=$ASSET_TAG" >> "$GITHUB_OUTPUT"
+          echo "driver_run=$selected" >> "$GITHUB_OUTPUT"
+          echo "available=true" >> "$GITHUB_OUTPUT"
   codegen-tool:
+    needs: input-check
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ needs.input-check.outputs.source_sha }}
       - name: Verify pinned Linux ReXGlue CLI
         run: |
           bash -n tools/switch/setup-codegen.sh
           bash tools/switch/setup-codegen.sh "$RUNNER_TEMP/rexglue-host"
-  private-game:
-    # Never retrieve a game executable or upload a game build in the public fork.
-    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == true
-    needs: codegen-tool
+  game:
+    if: needs.input-check.outputs.available == 'true'
+    needs: [input-check, codegen-tool]
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
       GH_TOKEN: ${{ github.token }}
-      ASSET_TAG: ${{ inputs.asset_release_tag }}
-      DRIVER_RUN: ${{ inputs.driver_run_id }}
-      BUILD_MODE: ${{ inputs.profiling }}
+      ASSET_TAG: ${{ needs.input-check.outputs.asset_tag }}
+      DRIVER_RUN: ${{ needs.input-check.outputs.driver_run }}
+      BUILD_MODE: ${{ inputs.profiling || 'trace' }}
+      SOURCE_SHA: ${{ needs.input-check.outputs.source_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Validate private repository and retrieve supported executable
+          ref: ${{ needs.input-check.outputs.source_sha }}
+      - name: Retrieve and validate supported executable
         shell: bash
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
           mkdir -p assets
           gh release download "$ASSET_TAG" --repo "$GITHUB_REPOSITORY" --pattern default.xex --dir assets
           printf '%s  %s\n' e7fccdf6dd57bb58d10efbdd0b2ca567b8cece5b6a3fc696c7fca879aaea2792 assets/default.xex | sha256sum -c -
@@ -93,7 +175,7 @@ jobs:
           test -s generated/default/sources.cmake
       - name: Build pinned Switch toolchain
         run: docker build -t armacham-switch-ci -f tools/switch/Dockerfile tools/switch
-      - name: Compile and link the private game build
+      - name: Compile and link the game build
         shell: bash
         run: |
           set -euo pipefail
@@ -121,20 +203,20 @@ jobs:
             test "$(dd if=out/game/fear_nx.nro bs=1 skip=16 count=4 status=none)" = NRO0
           ' _ "$trace" "$stacks"
           sudo chown -R "$(id -u):$(id -g)" out/game
-          mkdir -p out/private-package
-          cp out/game/fear_nx.nro out/private-package/
-          cp out/game/fear_nx out/private-package/fear_nx.elf
-          cp release/fear-nx.toml out/private-package/
-          cp sdk/nvk/armacham-provenance.json out/private-package/
-          printf '%s\n' "$GITHUB_SHA" "$BUILD_MODE" "$DRIVER_RUN" > out/private-package/build-info.txt
-          (cd out/private-package && sha256sum fear_nx.nro fear_nx.elf > SHA256SUMS)
-      - name: Upload private game build and matching symbol ELF
+          mkdir -p out/game-package
+          cp out/game/fear_nx.nro out/game-package/
+          cp out/game/fear_nx out/game-package/fear_nx.elf
+          cp release/fear-nx.toml out/game-package/
+          cp sdk/nvk/armacham-provenance.json out/game-package/
+          printf '%s\n' "$SOURCE_SHA" "$BUILD_MODE" "$DRIVER_RUN" > out/game-package/build-info.txt
+          (cd out/game-package && sha256sum fear_nx.nro fear_nx.elf > SHA256SUMS)
+      - name: Upload game build and matching symbol ELF
         uses: actions/upload-artifact@v4
         with:
-          name: armacham-private-${{ inputs.profiling }}-${{ github.sha }}
-          path: out/private-package/
+          name: armacham-game-${{ inputs.profiling || 'trace' }}-${{ needs.input-check.outputs.source_sha }}
+          path: out/game-package/
           if-no-files-found: error
           retention-days: 7
-      - name: Remove private input and translation from temporary runner
+      - name: Remove input and translation from temporary runner
         if: always()
         run: sudo rm -rf assets generated fear_xbox360_manifest.local.toml

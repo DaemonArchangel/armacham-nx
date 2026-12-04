@@ -229,3 +229,21 @@ transfer to a private build environment; the available GitHub connection
 cannot upload a binary release asset or create a repository. Private build
 driver provenance now checks the Mesa base and patch hashes. New CI results
 are outstanding.
+
+## Iteration 013: game CI on main
+
+The owner requested the existing public main repository for game CI. Removed
+the private-only restriction. The preflight finds the game-input release and
+a successful unexpired main NVK SDK artifact. Publishing that release or
+manually dispatching on main starts the full build; relevant main pushes
+also build trace when the input is present. Without the input, push CI
+checks the CLI only. Release events resolve main to an exact commit SHA.
+The existing XEX checksum and driver provenance gates remain.
+Raw XEX and generated source are excluded from output artifacts. Public
+NRO/ELF artifacts contain translated game code and are publicly accessible.
+The uploaded input is accessible in the conversation, not the GitHub runner;
+the GitHub connection cannot upload a binary release asset or dispatch the
+workflow. The owner must supply the release asset if authorized to distribute
+it. No full game build or release has been created yet.
+Host/codegen passed at 7e89510; ARM64 and NVK were running when checked.
+See [game-build.md](game-build.md).
