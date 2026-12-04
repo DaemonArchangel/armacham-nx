@@ -83,12 +83,57 @@ def summarize(rows):
             if count else None)
     return result
 
+def hitch_analysis(rows, threshold_ms=50, limit=20):
+    """Compare intervals, not inferred causes. All metric groups are optional."""
+    rows = list(rows)
+    summarize(rows)  # validate continuity and known schema
+    if not math.isfinite(threshold_ms) or threshold_ms <= 0 or limit < 0:
+        raise ValueError("invalid hitch threshold or limit")
+    intervals = rows[1:]
+    slow = [r for r in intervals if int(r["interval_us"]) > threshold_ms * 1000]
+    normal = [r for r in intervals if int(r["interval_us"]) <= threshold_ms * 1000]
+    columns = [k for k in rows[0] if k not in ("swap", "elapsed_us", "interval_us", "vblank")]
+    comparisons = {}
+    for key in columns:
+        try:
+            a = [int(r[key]) for r in slow]
+            b = [int(r[key]) for r in normal]
+        except (ValueError, TypeError):
+            continue  # ignore future nonnumeric annotations
+        if not a or not b:
+            continue
+        sa, sb = statistics.mean(a), statistics.mean(b)
+        comparisons[key] = {
+            "slow_mean": round(sa, 3), "normal_mean": round(sb, 3),
+            "difference": round(sa - sb, 3),
+            "ratio": round(sa / sb, 3) if sb else None,
+        }
+    worst = sorted(slow, key=lambda r: int(r["interval_us"]), reverse=True)[:limit]
+    return {
+        "threshold_ms": threshold_ms, "slow_count": len(slow),
+        "normal_count": len(normal),
+        "slow_interval_share_pct": round(100 * len(slow) / len(intervals), 3),
+        "slow_time_share_pct": round(100 * sum(int(r["interval_us"]) for r in slow)
+                                     / sum(int(r["interval_us"]) for r in intervals), 3),
+        "metric_comparison": comparisons,
+        "worst_intervals": [
+            {k: int(v) for k, v in r.items() if isinstance(v, (int, str)) and str(v).isdigit()}
+            for r in worst
+        ],
+        "caveat": "Correlation only; asynchronous completions are attributed when observed.",
+    }
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv_path")
+    parser.add_argument("--hitch-ms", type=float, default=50)
+    parser.add_argument("--worst", type=int, default=20)
     args = parser.parse_args()
     with open(args.csv_path, newline="", encoding="utf-8") as file:
-        print(json.dumps(summarize(csv.DictReader(file)), indent=2))
+        rows = list(csv.DictReader(file))
+    result = summarize(rows)
+    result["hitches"] = hitch_analysis(rows, args.hitch_ms, args.worst)
+    print(json.dumps(result, indent=2))
 
 if __name__ == "__main__":
     main()

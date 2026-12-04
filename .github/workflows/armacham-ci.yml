@@ -55,6 +55,8 @@ jobs:
           assert result["mean_observed_gpu_span_ms"] == 3.0
           assert m.summarize([start, dict(end, gpu_samples="0")])["mean_observed_gpu_span_ms"] is None
           PY
+      - name: Test hitch comparisons and CPU symbolization
+        run: python3 tools/profiling/test-analysis.py
       - name: Check pinned SDK patch hashes
         run: |
           python3 - <<'PY'

@@ -34,3 +34,28 @@ ARM64/NRO checks. It uploads no raw XEX or C++ translation. Its NRO/ELF contain
 the game translation and are therefore private. The workflow has not yet run
 with game inputs. PGO is deliberately off in all three modes for comparison;
 do not infer that this baseline equals the upstream PGO release.
+
+## Analyzing captures
+
+Run the frame analyzer on the saved CSV:
+
+```sh
+python tools/profiling/analyze-frame-trace.py armacham-frame.csv --hitch-ms 50 --worst 20
+```
+
+The report contrasts slow intervals with normal intervals for each available
+numeric workload counter, and preserves the worst individual rows.
+Asynchronous completion metrics are not proof of a hitch's cause.
+
+For stack captures, keep the exact unstripped ELF from the same build.
+The SDK logs addresses relative to its runtime `_start`; the symbolizer adds
+the ELF's `_start` address, then resolves sized text symbols. It annotates
+translated sub_/__imp__sub_ names with the original PPC function entry
+address, not an exact PPC instruction address. It leaves out-of-range
+addresses unresolved and does not infer or validate build identity from a log.
+
+```sh
+python tools/profiling/symbolize-stack-log.py rex_perfil.log fear_nx.elf --nm aarch64-none-elf-nm > annotated.log
+```
+Use the devkitA64 nm binary (full path if necessary). Do not use an ELF from
+a different configuration or commit.

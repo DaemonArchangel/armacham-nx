@@ -184,3 +184,18 @@ retrieve a supported XEX and driver artifact, codegen, link and package the
 game. Release, trace and SDK stack-sampling modes use no PGO for matched
 comparisons. See [private-game-build.md](private-game-build.md).
 No private repository or game input was supplied; full build remains untested.
+
+## Iteration 010: verified host codegen and actionable profiling analysis
+
+All applicable jobs passed at 56b43ec79c55315d713819f094ba91d996bff2a1.
+The private-game job skipped as designed on the public fork. The Linux
+ReXGlue CLI checksum and version were verified; game codegen is not yet tested.
+
+The trace analyzer now reports configurable hitch thresholds, slow vs normal
+workload means and ratios, time share and worst individual interval records.
+A separate CPU log symbolizer resolves SDK image-relative addresses against
+the matching ELF's _start and sized text symbols, tagging translated PPC
+function entries without claiming instruction-level mapping. Synthetic tests
+cover comparison, symbol aliases, symbol boundaries and missing _start.
+These changes await CI verification. No game input or hardware logs are
+available yet; no performance improvement is asserted.
