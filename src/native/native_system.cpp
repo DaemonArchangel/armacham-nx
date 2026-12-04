@@ -224,6 +224,7 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
     }
 #ifdef ARMACHAM_FRAME_TRACE
     frame_trace_.Reset();
+    frame_work_ = {};
     frame_trace_saved_ = false;
 #endif
     vblank_thread_ = rex::system::object_ref<rex::system::XHostThread>(
@@ -617,6 +618,10 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
     if (reader.Pending() < count + 1) {
       return false;
     }
+#ifdef ARMACHAM_FRAME_TRACE
+    ++frame_work_.packets;
+    frame_work_.packet_words += uint64_t(count) + 1;
+#endif
     reader.Advance(1);
     Reader data = reader;
     reader.Advance(count);
@@ -705,6 +710,9 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
         const uint32_t reference = data.Read();
         const uint32_t mask = data.Read();
         const auto wait_start = Clock::now();
+#ifdef ARMACHAM_FRAME_TRACE
+        ++frame_work_.wait_calls;
+#endif
         const auto limit = wait_start + kWaitRegMemMax;
         bool waited = false;
         for (uint32_t attempt = 0;; ++attempt) {
@@ -717,6 +725,9 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
             break;
           }
           if (Clock::now() >= limit || !running_.load(std::memory_order_acquire)) {
+#ifdef ARMACHAM_FRAME_TRACE
+            ++frame_work_.wait_timeouts;
+#endif
             if (waits_cut_short_++ == 0) {
               REXLOG_WARN("[native] WAIT_REG_MEM not met ({} {:08X} ref {:08X} mask {:08X})",
                           (info & 0x10) ? "memory" : "register", poll, reference, mask);
@@ -736,6 +747,10 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
             rex::thread::Sleep(std::chrono::microseconds(50));
           }
         }
+#ifdef ARMACHAM_FRAME_TRACE
+        frame_work_.wait_us += std::chrono::duration_cast<std::chrono::microseconds>(
+            Clock::now() - wait_start).count();
+#endif
         break;
       }
       case xenos::PM4_REG_RMW: {
@@ -932,10 +947,16 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
         if ((Register(rex::graphics::XE_GPU_REG_RB_MODECONTROL) & 0x7) ==
             uint32_t(xenos::EdramMode::kCopy)) {
           if (renderer_ready_) {
+#ifdef ARMACHAM_FRAME_TRACE
+            ++frame_work_.resolves;
+#endif
             renderer_.Resolve();
           }
         } else {
           if (renderer_ready_) {
+#ifdef ARMACHAM_FRAME_TRACE
+            ++frame_work_.draws;
+#endif
             renderer_.Draw(immediate, immediate_words);
           }
         }
@@ -1032,6 +1053,9 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
   // one, felt as a hitch even at 30 fps on average. Held before it, presents
   // are evenly spaced, and the interrupt still follows the present.
   void PaceFrame() {
+#ifdef ARMACHAM_FRAME_TRACE
+    const auto pace_start = Clock::now();
+#endif
     const uint32_t min_vblanks = REXCVAR_GET(nx_min_frame_vblanks);
     if (min_vblanks > 1 && last_swap_vblank_) {
       const uint64_t target = last_swap_vblank_ + min_vblanks;
@@ -1048,6 +1072,10 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
       }
     }
     last_swap_vblank_ = vblanks_.load(std::memory_order_acquire);
+#ifdef ARMACHAM_FRAME_TRACE
+    frame_work_.pace_us += std::chrono::duration_cast<std::chrono::microseconds>(
+        Clock::now() - pace_start).count();
+#endif
   }
 
   void Present() {
@@ -1057,7 +1085,8 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
       const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
           Clock::now().time_since_epoch()).count();
       frame_trace_.Record(swap, static_cast<uint64_t>(now),
-                          vblanks_.load(std::memory_order_relaxed));
+                          vblanks_.load(std::memory_order_relaxed), frame_work_);
+      frame_work_ = {};
     }
 #endif
     g_swaps_presented.fetch_add(1, std::memory_order_relaxed);
@@ -1069,7 +1098,14 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
     RexSwitchPerfCount(0);
 #endif
     if (renderer_ready_) {
+#ifdef ARMACHAM_FRAME_TRACE
+      const auto swap_start = Clock::now();
+#endif
       renderer_.Swap(presenter_.get(), swap_frontbuffer_, swap_width_, swap_height_);
+#ifdef ARMACHAM_FRAME_TRACE
+      frame_work_.swap_cpu_us += std::chrono::duration_cast<std::chrono::microseconds>(
+          Clock::now() - swap_start).count();
+#endif
       return;
     }
     if (!presenter_) {
@@ -1309,6 +1345,7 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
 #ifdef ARMACHAM_FRAME_TRACE
   // Only the ring thread records. Shutdown writes after joining that thread.
   armacham::FrameTrace frame_trace_;
+  armacham::FrameWork frame_work_;
   std::filesystem::path frame_trace_path_;
   bool frame_trace_saved_ = false;
 #endif

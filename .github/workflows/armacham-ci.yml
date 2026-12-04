@@ -31,6 +31,11 @@ jobs:
           printf 'swap,elapsed_us,interval_us,vblank\n1,0,0,2\n2,33333,33333,4\n3,83333,50000,7\n' > /tmp/trace.csv
           python3 tools/profiling/analyze-frame-trace.py /tmp/trace.csv > /tmp/trace.json
           python3 -c 'import json; x=json.load(open("/tmp/trace.json")); assert x["intervals"]==2 and x["p99_ms"]==50 and x["over_34ms"]==1'
+      - name: Validate extended analyzer schema
+        run: |
+          printf 'swap,elapsed_us,interval_us,vblank,packets,packet_words,draws,resolves,wait_calls,wait_timeouts,wait_us,pace_us,swap_cpu_us\n1,0,0,2,0,0,0,0,0,0,0,0,0\n2,33333,33333,4,20,80,10,2,3,1,80,500,200\n' > /tmp/extended.csv
+          python3 tools/profiling/analyze-frame-trace.py /tmp/extended.csv > /tmp/extended.json
+          python3 -c 'import json; x=json.load(open("/tmp/extended.json")); assert x["ring_work"]["draws"]["total"]==10 and x["ring_work"]["wait_us"]["p99"]==80'
       - name: Check pinned SDK patch hashes
         run: |
           python3 - <<'PY'
@@ -41,3 +46,13 @@ jobs:
               m = json.loads((root/name).read_text())
               assert hashlib.sha256((root/m["patch"]).read_bytes()).hexdigest() == m["sha256"], name
           PY
+  sdk-patches:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply and verify pinned SDK patch stack
+        run: python3 tools/switch/setup-sdk.py --dest /tmp/armacham-sdk --no-submodules
+      - name: SDK button mapping test
+        run: |
+          g++ -std=c++23 -O2 -UNDEBUG -I /tmp/armacham-sdk/include src/input/button_bindings_test.cpp -o /tmp/button-bindings
+          /tmp/button-bindings

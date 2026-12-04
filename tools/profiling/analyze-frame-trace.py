@@ -21,7 +21,7 @@ def summarize(rows):
         raise ValueError("invalid or discontinuous swap trace")
     ordered = sorted(times)
     percentile = lambda p: ordered[math.ceil(p * len(ordered)) - 1] / 1000
-    return {
+    result = {
         "intervals": len(times),
         "duration_s": sum(times)/1e6,
         "mean_swap_fps": round(1e6/statistics.mean(times), 3),
@@ -31,6 +31,23 @@ def summarize(rows):
         "over_50ms": sum(t > 50000 for t in times),
         "over_100ms": sum(t > 100000 for t in times),
     }
+    metrics = ("packets", "packet_words", "draws", "resolves", "wait_calls",
+               "wait_timeouts", "wait_us", "pace_us", "swap_cpu_us")
+    present = [key for key in metrics if key in samples[0]]
+    if present and len(present) != len(metrics):
+        raise ValueError("incomplete extended trace schema")
+    if present:
+        result["ring_work"] = {}
+        for key in metrics:
+            values = [int(row[key]) for row in samples[1:]]
+            if any(v < 0 for v in values):
+                raise ValueError("negative counter: " + key)
+            result["ring_work"][key] = {
+                "total": sum(values), "mean": round(statistics.mean(values), 3),
+                "max": max(values),
+                "p99": sorted(values)[math.ceil(.99*len(values))-1],
+            }
+    return result
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

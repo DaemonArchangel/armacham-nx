@@ -50,3 +50,22 @@ Do not reuse original game hook addresses without independent validation.
 4. Use evidence to pick native replacements and graphics interception work.
 5. Bring up Files as a separate NRO using its own manifest and title-specific
    hooks; share platform code and diagnostics. Test both campaigns.
+
+## Iteration 002: command-ring workload telemetry and SDK preparation
+
+Extended CSV rows include PM4 packet and word counts (including nested
+packets), renderer Draw/Resolve invocations (not completed GPU draws),
+WAIT_REG_MEM calls, timeouts and CPU microseconds, pacing CPU wall time
+(including any flush), and previous renderer Swap call wall time. Counters
+describe work between swap entries; discard the first row for interval
+statistics. These timings are not GPU timestamps and may include scheduling
+or synchronization. The analyzer also accepts iteration 001 CSVs.
+All counters are on the ring thread and compiled out of normal builds.
+
+Run python tools/switch/setup-sdk.py from a clean checkout to prepare the
+pinned SDK with all three patches and verify the submodule set. The script
+refuses to overwrite an existing checkout. --no-submodules verifies patch
+application only; CI uses this mode and runs the SDK button mapping test.
+The SDK-dependent texture resolve comparison still requires its dependencies.
+
+Full NRO compilation and hardware measurement remain unverified.
