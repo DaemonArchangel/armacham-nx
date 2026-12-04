@@ -208,6 +208,9 @@ jobs:
             stack) trace=ON; stacks=ON ;;
             *) exit 1 ;;
           esac
+          # Create the parent and staging directories as the runner before
+          # Docker writes root-owned build outputs under out/game.
+          mkdir -p out/game out/game-package
           docker run --rm -v "$PWD:/project" -w /project armacham-switch-ci bash -euo pipefail -c '
             cmake -S . -B out/game -G Ninja \
               -DCMAKE_BUILD_TYPE=Release \
@@ -224,13 +227,20 @@ jobs:
             test "$(dd if=out/game/fear_nx.nro bs=1 skip=16 count=4 status=none)" = NRO0
           ' _ "$trace" "$stacks"
           sudo chown -R "$(id -u):$(id -g)" out/game
-          mkdir -p out/game-package
+      - name: Stage and verify game artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -w out/game-package
+          test -s out/game/fear_nx.nro
+          test -s out/game/fear_nx
           cp out/game/fear_nx.nro out/game-package/
           cp out/game/fear_nx out/game-package/fear_nx.elf
           cp release/fear-nx.toml out/game-package/
           cp sdk/nvk/armacham-provenance.json out/game-package/
           printf '%s\n' "$SOURCE_SHA" "$BUILD_MODE" "$DRIVER_RUN" > out/game-package/build-info.txt
-          (cd out/game-package && sha256sum fear_nx.nro fear_nx.elf > SHA256SUMS)
+          (cd out/game-package && sha256sum fear_nx.nro fear_nx.elf > SHA256SUMS && sha256sum -c SHA256SUMS)
+          ls -lh out/game-package
       - name: Upload game build and matching symbol ELF
         uses: actions/upload-artifact@v4
         with:

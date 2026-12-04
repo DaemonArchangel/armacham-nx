@@ -259,3 +259,23 @@ to ci-input trigger game CI. Only that exact path is exempted from the
 XEX ignore rule. No executable was uploaded by the assistant. The
 repository is public; use this option only with redistribution permission.
 The new input path awaits CI and an actual uploaded file.
+
+## Iteration 016: full game link succeeds; staging permissions fixed
+
+The owner uploaded ci-input/default.xex at 8261277cda3ef9d549aa58f60dbb50bbe424216c.
+Run 47406519118 verified the XEX checksum, downloaded and verified the NVK
+SDK (run 47380956784), generated the translation, completed all 902 Ninja
+operations including 199 adapted guest units, linked fear_nx and verified
+24,222 direct guest-call targets. AArch64 and NRO header checks passed.
+The first game artifact was not published: Docker created out/ as root,
+so the runner could not create out/game-package despite changing the
+ownership of out/game. Fix: create both directories on the host before
+Docker, restore ownership of game outputs, and stage/check the package in
+a separate step. No renderer, guest compiler flags, or runtime behavior
+changed. New build CI is outstanding.
+
+Host validation passed at 8261277. The separate exit-fix probe workflow
+47404402453 passed both driver and native-link jobs, and published its NRO.
+The probe's orderly shutdown has not yet been retested on the console.
+The first full game NRO was built but not retained as a downloadable artifact;
+gameplay and performance remain unverified.
