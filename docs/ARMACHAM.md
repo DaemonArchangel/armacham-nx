@@ -210,3 +210,22 @@ It reports median paired FPS/frame-time/hitch-rate differences, their range,
 and how many pairs improve. No statistical significance or physical
 performance gain is claimed. Synthetic tests extend the existing analysis
 suite; new CI results and actual device captures are outstanding.
+
+## Iteration 012: first physical GPU pass and exit repair
+
+Host tests passed at aa82759d654dd62a48758e8df75eb9f5f4e47bb5.
+The user tested the 157ff71 GPU probe on physical Switch OLED: graphics
+factory, NVK GM20B, fence, readback of all 16,384 words and timestamp read
+all passed. Timestamp valid bits 64, nominal duration 8,928 ns; not calibrated.
+The user reported an exit crash. The probe returned from main, unlike the
+SDK's normal Switch entry point, which documents a global-thread/hbloader
+lifetime problem and exits through __nx_applet_exit_mode=1 / __libnx_exit.
+The probe now follows that path with exit breadcrumbs. Root cause and
+clean exit still need physical confirmation.
+
+The supplied original XEX matches the required SHA-256 and size 19,251,200.
+It remains outside the public repository. Game compilation is pending
+transfer to a private build environment; the available GitHub connection
+cannot upload a binary release asset or create a repository. Private build
+driver provenance now checks the Mesa base and patch hashes. New CI results
+are outstanding.

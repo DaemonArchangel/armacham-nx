@@ -23,3 +23,22 @@ call wedges, the last logged stage can help identify the failure. A fence
 wait has a five-second timeout, but cleanup may still block in device-idle.
 This test does not exercise presentation, shader translation, guest execution,
 or game frame rates. A zero timestamp span is not a calibrated timing result.
+
+## Physical results and orderly exit
+
+The first physical test (157ff71 build, Switch OLED) passed the graphics
+factory, NVK device creation, fence, memory readback (16,384/16,384 words)
+and timestamp query (64 valid bits, nominal 8,928 ns). The user reported a
+crash upon exiting. The test previously returned from main rather than using
+the pinned SDK's orderly application-exit path. The SDK documents that
+returning to hbloader can leave its global runtime threads alive; its crash
+hook also treats libc exit() as abnormal. The revised probe uses the same
+__nx_applet_exit_mode=1 / __libnx_exit sequence as the SDK game entry point,
+after GPU resources and console teardown. It records exit breadcrumbs.
+This is a probable cause, not a confirmed crash diagnosis.
+
+Retest the updated NRO after its workflow passes. The expected final log
+line is "EXIT: console closed; requesting Horizon process exit". It must
+return cleanly to HOME; the orderly application exit need not return to
+hbmenu. If it crashes, provide the new probe log and any
+sdmc:/switch/logs/rex/rex_crash.log or Atmosphere crash report.

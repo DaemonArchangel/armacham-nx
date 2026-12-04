@@ -82,3 +82,14 @@ including p50/p95/p99/max frame intervals and hitch rates. It does not pool
 frames across unequal runs, assert statistical significance, or verify the
 accuracy of manually recorded conditions. Use the same driver/settings for
 code comparisons; separate experimental changes need an explicit new protocol.
+
+## First verified game input
+
+The supplied original F.E.A.R. executable was inspected outside GitHub:
+19,251,200 bytes, SHA-256
+e7fccdf6dd57bb58d10efbdd0b2ca567b8cece5b6a3fc696c7fca879aaea2792.
+It matches the CMake and private workflow revision guards. It was not
+committed or uploaded to the public fork. Transfer it only to the private
+release asset described above. The game workflow also compares the downloaded
+driver artifact's recorded Mesa base and eight patch hashes with the current
+source before linking.

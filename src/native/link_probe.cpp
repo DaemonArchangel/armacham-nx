@@ -8,6 +8,13 @@
 #include <vector>
 #include <switch.h>
 #include <rex/ui/vulkan/provider.h>
+#include <rex/logging.h>
+
+extern "C" {
+// Match the pinned SDK's windowed_app_main_switch.cpp shutdown contract.
+extern u32 __nx_applet_exit_mode;
+NX_NORETURN void __libnx_exit(int rc);
+}
 
 namespace {
 constexpr VkDeviceSize kBytes = 64 * 1024;
@@ -224,7 +231,21 @@ int main() {
     if (padGetButtonsDown(&pad) & HidNpadButton_Plus) break;
     consoleUpdate(nullptr);
   }
-  if (log_file) std::fclose(log_file);
+  Log("EXIT: main loop ended; shutting down console\n");
   consoleExit(nullptr);
-  return passed ? 0 : 1;
+  // The console is no longer available. Write the final breadcrumb to the
+  // SD file only, while filesystem services are still running.
+  if (log_file) {
+    std::fprintf(log_file, "EXIT: console closed; requesting Horizon process exit\n");
+    std::fflush(log_file);
+    std::fclose(log_file);
+    log_file = nullptr;
+  }
+  rex::FlushLogging();
+  std::fflush(nullptr);
+  // Returning from main can return to hbloader with SDK global threads still
+  // alive; libc exit() also triggers the SDK's abnormal-exit hook. Request
+  // the same application process shutdown as the normal ReXGlue entrypoint.
+  __nx_applet_exit_mode = 1;
+  __libnx_exit(passed ? 0 : 1);
 }

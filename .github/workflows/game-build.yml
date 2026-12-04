@@ -71,6 +71,17 @@ jobs:
           driver_sha="$(jq -r .head_sha <<< "$run_json")"
           gh run download "$DRIVER_RUN" --repo "$GITHUB_REPOSITORY" --name "armacham-nvk-sdk-$driver_sha" --dir sdk/nvk
           (cd sdk/nvk && sha256sum -c SHA256SUMS)
+          # A successful artifact from another driver revision is not a
+          # matched build. Compare its recorded patch hashes with this tree.
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          p = json.loads(Path("sdk/nvk/armacham-provenance.json").read_text())
+          expected = {f.name: hashlib.sha256(f.read_bytes()).hexdigest()
+                      for f in sorted(Path("patches/mesa-switch").glob("000*.patch"))}
+          assert len(expected) == 8 and p["patches"] == expected, "Driver patch mismatch"
+          assert p["mesa_commit"] == "d4a00ea0ab3f59afb967cc5d779e4263d237bd77", "Mesa base mismatch"
+          PY
       - name: Prepare SDK and generate game translation
         shell: bash
         run: |
