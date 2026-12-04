@@ -1,0 +1,52 @@
+# Armacham-NX engineering charter / handoff
+
+## Scope
+
+Two separate NROs, one shared foundation. The original F.E.A.R. remains in
+the existing fear-nx package until a deliberate migration. F.E.A.R. Files will
+have its own executable, manifest, assets, settings, saves and cache. No
+collection launcher is required. The Files target is not yet implemented.
+
+Reference upstream baseline: infriker/fear-nx v0.2.1, commit
+e2f52cd8591d69169f678d5d8a54e23e9ee060d1. Target: Horizon/Atmosphere on original Switch hardware,
+with stock clocks as the primary performance target.
+
+Reference for Files and higher-level graphics interception:
+https://github.com/Juansolo457/fear360-recomp
+Files title ID 565507E8, reference XEX SHA-256
+a51deed1dc0842af32a3a2b811674552f4ae5b6339ce8b9abe0eabe14ba6c7eb.
+Do not reuse original game hook addresses without independent validation.
+
+## Iteration 001: baseline
+
+- Host CI runs standalone renderer/math/trace tests and SDK patch integrity
+  checks. The SDK-dependent button binding test and ARM64 build are not yet
+  covered. Green host CI is not proof of Horizon runtime compatibility.
+- ARMACHAM_FRAME_TRACE=ON adds a bounded 18,000-swap recorder to the
+  native Vulkan command ring. Release builds leave it compiled out.
+- Build following building.md, adding -DARMACHAM_FRAME_TRACE=ON to CMake
+  configuration. Use a separate output directory from normal and PGO builds.
+- Trace records swap entry timestamps (including any pre-present pacing),
+  not scanout, GPU completion, or game logic time. No per-frame disk I/O.
+  Clean shutdown writes armacham-frame.csv to the configured cache root
+  (normally sdmc:/switch/fear-nx/cache/). Copy it after each run; subsequent
+  successful runs overwrite it. Forced termination may lose the capture.
+  First sample has no interval; the capture stops after 18,000 swaps.
+- Analyze using python tools/profiling/analyze-frame-trace.py path/to/armacham-frame.csv.
+- Preserve upstream settings, test handheld and docked separately with stock
+  clocks. Record actual clock settings, scene, cold/warm shader cache,
+  settings and build ID. Repeat matched runs at least three times.
+  Use the same save/checkpoint and gameplay path for comparisons.
+- Keep proprietary assets and generated game sources outside public CI.
+  Full ARM64 compilation requires the validated original XEX, generated
+  translation, patched SDK and NVK archives as documented in building.md.
+
+## Next
+
+1. Verify host CI and establish an authorized asset-backed ARM64 build.
+2. Measure cold/warm traces in matched quiet and heavy combat scenes.
+3. Instrument game thread and native ring work, shader pipeline creation,
+   resource uploads, waits, GPU timestamps, memory and I/O.
+4. Use evidence to pick native replacements and graphics interception work.
+5. Bring up Files as a separate NRO using its own manifest and title-specific
+   hooks; share platform code and diagnostics. Test both campaigns.

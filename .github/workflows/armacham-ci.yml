@@ -1,0 +1,39 @@
+name: Armacham host validation
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and execute standalone renderer, input and telemetry tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/armacham-tests
+          for source in src/native/*_test.cpp src/input/gyro_math_test.cpp src/profiling/*_test.cpp; do
+            binary="/tmp/armacham-tests/$(basename "$source" .cpp)"
+            echo "Testing $source"
+            g++ -std=c++23 -O2 -UNDEBUG "$source" -o "$binary"
+            "$binary"
+          done
+      - name: Validate trace analyzer
+        run: |
+          python3 -m py_compile tools/profiling/analyze-frame-trace.py
+          printf 'swap,elapsed_us,interval_us,vblank\n1,0,0,2\n2,33333,33333,4\n3,83333,50000,7\n' > /tmp/trace.csv
+          python3 tools/profiling/analyze-frame-trace.py /tmp/trace.csv > /tmp/trace.json
+          python3 -c 'import json; x=json.load(open("/tmp/trace.json")); assert x["intervals"]==2 and x["p99_ms"]==50 and x["over_34ms"]==1'
+      - name: Check pinned SDK patch hashes
+        run: |
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root = Path("patches/native-vulkan")
+          for name in ("manifest.json", "gamma-present.json", "input-release.json"):
+              m = json.loads((root/name).read_text())
+              assert hashlib.sha256((root/m["patch"]).read_bytes()).hexdigest() == m["sha256"], name
+          PY

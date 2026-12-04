@@ -6,6 +6,10 @@
 // command ring, updates register and memory state, and presents through Vulkan.
 #include "native_system.h"
 #include "native_renderer.h"
+#ifdef ARMACHAM_FRAME_TRACE
+#include "profiling/frame_trace.h"
+#include <fstream>
+#endif
 #ifdef FEAR_PGO_RECORD
 #include "fear_pgo.h"
 #endif
@@ -218,6 +222,9 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
     if (running_.exchange(true)) {
       return X_STATUS_SUCCESS;
     }
+#ifdef ARMACHAM_FRAME_TRACE
+    frame_trace_.Reset();
+#endif
     vblank_thread_ = rex::system::object_ref<rex::system::XHostThread>(
         new rex::system::XHostThread(kernel_state_, 128 * 1024, 0, [this]() { return VblankLoop(); }));
     vblank_thread_->set_name("GPU VSync native");
@@ -255,6 +262,9 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
   void InitializeShaderStorage(const std::filesystem::path& cache_root, uint32_t title_id,
                                bool blocking) override {
     (void)blocking;
+#ifdef ARMACHAM_FRAME_TRACE
+    frame_trace_path_ = cache_root / "armacham-frame.csv";
+#endif
     if (renderer_ready_) {
       renderer_.InitializeDriverCache(cache_root, title_id);
     }
@@ -275,6 +285,19 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
         vblank_thread_.reset();
       }
     }
+#ifdef ARMACHAM_FRAME_TRACE
+    if (frame_trace_.Size() && !frame_trace_saved_) {
+      frame_trace_saved_ = true;
+      if (!frame_trace_path_.empty()) {
+        std::ofstream file(frame_trace_path_, std::ios::trunc);
+        frame_trace_.WriteCsv(file);
+        file.close();
+        if (!file) REXLOG_ERROR("[armacham] Could not write frame trace");
+      } else {
+        REXLOG_ERROR("[armacham] Frame trace path was not initialized");
+      }
+    }
+#endif
     if (renderer_ready_) {
       renderer_.Shutdown();
       renderer_ready_ = false;
@@ -1028,6 +1051,14 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
 
   void Present() {
     const uint64_t swap = ++swaps_;
+#ifdef ARMACHAM_FRAME_TRACE
+    if (renderer_ready_) {
+      const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
+          Clock::now().time_since_epoch()).count();
+      frame_trace_.Record(swap, static_cast<uint64_t>(now),
+                          vblanks_.load(std::memory_order_relaxed));
+    }
+#endif
     g_swaps_presented.fetch_add(1, std::memory_order_relaxed);
 #ifdef FEAR_PGO_RECORD
     fear_nx::pgo::OnFrame();
@@ -1273,6 +1304,13 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
   uint32_t swap_frontbuffer_ = 0;
   uint32_t swap_width_ = 0;
   uint32_t swap_height_ = 0;
+
+#ifdef ARMACHAM_FRAME_TRACE
+  // Only the ring thread records. Shutdown writes after joining that thread.
+  armacham::FrameTrace frame_trace_;
+  std::filesystem::path frame_trace_path_;
+  bool frame_trace_saved_ = false;
+#endif
 
   // Ring thread only.
   uint64_t swaps_ = 0, waits_cut_short_ = 0;

@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Summarize a bounded Armacham swap trace; not display scanout or GPU time."""
+import argparse
+import csv
+import json
+import math
+import statistics
+
+def summarize(rows):
+    samples = list(rows)
+    if len(samples) < 2:
+        raise ValueError("need at least two swap records")
+    times = [int(row["interval_us"]) for row in samples[1:]]
+    elapsed = [int(row["elapsed_us"]) for row in samples]
+    swaps = [int(row["swap"]) for row in samples]
+    if elapsed[0] != 0 or int(samples[0]["interval_us"]) != 0:
+        raise ValueError("invalid initial record")
+    if any(t <= 0 for t in times) or any(
+        b-a != t for a,b,t in zip(elapsed, elapsed[1:], times)
+    ) or any(b-a != 1 for a,b in zip(swaps, swaps[1:])):
+        raise ValueError("invalid or discontinuous swap trace")
+    ordered = sorted(times)
+    percentile = lambda p: ordered[math.ceil(p * len(ordered)) - 1] / 1000
+    return {
+        "intervals": len(times),
+        "duration_s": sum(times)/1e6,
+        "mean_swap_fps": round(1e6/statistics.mean(times), 3),
+        "p50_ms": percentile(.5), "p95_ms": percentile(.95),
+        "p99_ms": percentile(.99), "max_ms": max(times)/1000,
+        "over_34ms": sum(t > 34000 for t in times),
+        "over_50ms": sum(t > 50000 for t in times),
+        "over_100ms": sum(t > 100000 for t in times),
+    }
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("csv_path")
+    args = parser.parse_args()
+    with open(args.csv_path, newline="", encoding="utf-8") as file:
+        print(json.dumps(summarize(csv.DictReader(file)), indent=2))
+
+if __name__ == "__main__":
+    main()
