@@ -172,3 +172,15 @@ fence completion, and reads optional timestamp queries. It writes a flushed
 SD log and waits for Plus before exiting. See [gpu-probe.md](gpu-probe.md).
 The new probe is not yet compiled or physically tested. Game code generation
 and full game linking still require the supported original executable.
+
+## Iteration 009: GPU probe build verified; private game CI
+
+All five jobs passed at 157ff71ccd00f0ac27c607a1a19c04e6630455b3.
+GPU probe artifact 15866935751 and NVK SDK artifact 15864892629 are available
+from run 47380956784. Physical validation is still outstanding.
+The new game-build workflow verifies the upstream Linux ReXGlue 0.10.0 CLI
+in public CI, and only in a separate private repository may a manual job
+retrieve a supported XEX and driver artifact, codegen, link and package the
+game. Release, trace and SDK stack-sampling modes use no PGO for matched
+comparisons. See [private-game-build.md](private-game-build.md).
+No private repository or game input was supplied; full build remains untested.

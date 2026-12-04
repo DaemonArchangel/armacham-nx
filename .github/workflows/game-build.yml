@@ -1,0 +1,129 @@
+name: Armacham game build
+on:
+  push:
+    paths:
+      - 'tools/switch/setup-codegen.sh'
+      - '.github/workflows/game-build.yml'
+  workflow_dispatch:
+    inputs:
+      asset_release_tag:
+        description: 'PRIVATE repository release tag containing your default.xex'
+        required: true
+        type: string
+      driver_run_id:
+        description: 'Successful NVK build run ID in this PRIVATE repository'
+        required: true
+        type: string
+      profiling:
+        description: 'Build configuration'
+        required: true
+        default: trace
+        type: choice
+        options:
+          - release
+          - trace
+          - stack
+permissions:
+  contents: read
+  actions: read
+jobs:
+  codegen-tool:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify pinned Linux ReXGlue CLI
+        run: |
+          bash -n tools/switch/setup-codegen.sh
+          bash tools/switch/setup-codegen.sh "$RUNNER_TEMP/rexglue-host"
+  private-game:
+    # Never retrieve a game executable or upload a game build in the public fork.
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == true
+    needs: codegen-tool
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ASSET_TAG: ${{ inputs.asset_release_tag }}
+      DRIVER_RUN: ${{ inputs.driver_run_id }}
+      BUILD_MODE: ${{ inputs.profiling }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate private repository and retrieve supported executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
+          mkdir -p assets
+          gh release download "$ASSET_TAG" --repo "$GITHUB_REPOSITORY" --pattern default.xex --dir assets
+          printf '%s  %s\n' e7fccdf6dd57bb58d10efbdd0b2ca567b8cece5b6a3fc696c7fca879aaea2792 assets/default.xex | sha256sum -c -
+      - name: Verify driver run and download its SDK artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DRIVER_RUN" =~ ^[0-9]+$ ]]
+          run_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$DRIVER_RUN")"
+          test "$(jq -r .conclusion <<< "$run_json")" = success
+          test "$(jq -r .name <<< "$run_json")" = "Armacham NVK driver build"
+          driver_sha="$(jq -r .head_sha <<< "$run_json")"
+          gh run download "$DRIVER_RUN" --repo "$GITHUB_REPOSITORY" --name "armacham-nvk-sdk-$driver_sha" --dir sdk/nvk
+          (cd sdk/nvk && sha256sum -c SHA256SUMS)
+      - name: Prepare SDK and generate game translation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/switch/setup-sdk.py
+          cli="$(bash tools/switch/setup-codegen.sh "$RUNNER_TEMP/rexglue-host" | tail -n1)"
+          cp fear_xbox360_manifest.toml fear_xbox360_manifest.local.toml
+          "$cli" codegen fear_xbox360_manifest.local.toml
+          test -s generated/default/sources.cmake
+      - name: Build pinned Switch toolchain
+        run: docker build -t armacham-switch-ci -f tools/switch/Dockerfile tools/switch
+      - name: Compile and link the private game build
+        shell: bash
+        run: |
+          set -euo pipefail
+          trace=OFF
+          stacks=OFF
+          case "$BUILD_MODE" in
+            release) ;;
+            trace) trace=ON ;;
+            stack) trace=ON; stacks=ON ;;
+            *) exit 1 ;;
+          esac
+          docker run --rm -v "$PWD:/project" -w /project armacham-switch-ci bash -euo pipefail -c '
+            cmake -S . -B out/game -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_TOOLCHAIN_FILE=/project/tools/switch/toolchain.cmake \
+              -DREXGLUE_SWITCH_NVK_SDK=/project/sdk/nvk \
+              -DREXGLUE_SWITCH_COMPILE_ONLY=OFF \
+              -DREXGLUE_BUILD_TESTS=OFF \
+              -DARMACHAM_FRAME_TRACE="$1" \
+              -DREXGLUE_SWITCH_PROFILING="$2" \
+              -DFEAR_PGO=off
+            cmake --build out/game --parallel 3 --target fear_nx
+            /opt/devkitpro/devkitA64/bin/aarch64-none-elf-readelf -h out/game/fear_nx | grep -E "Machine:.*AArch64"
+            test -s out/game/fear_nx.nro
+            test "$(dd if=out/game/fear_nx.nro bs=1 skip=16 count=4 status=none)" = NRO0
+          ' _ "$trace" "$stacks"
+          sudo chown -R "$(id -u):$(id -g)" out/game
+          mkdir -p out/private-package
+          cp out/game/fear_nx.nro out/private-package/
+          cp out/game/fear_nx out/private-package/fear_nx.elf
+          cp release/fear-nx.toml out/private-package/
+          cp sdk/nvk/armacham-provenance.json out/private-package/
+          printf '%s\n' "$GITHUB_SHA" "$BUILD_MODE" "$DRIVER_RUN" > out/private-package/build-info.txt
+          (cd out/private-package && sha256sum fear_nx.nro fear_nx.elf > SHA256SUMS)
+      - name: Upload private game build and matching symbol ELF
+        uses: actions/upload-artifact@v4
+        with:
+          name: armacham-private-${{ inputs.profiling }}-${{ github.sha }}
+          path: out/private-package/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove private input and translation from temporary runner
+        if: always()
+        run: sudo rm -rf assets generated fear_xbox360_manifest.local.toml
