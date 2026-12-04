@@ -225,6 +225,7 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
 #ifdef ARMACHAM_FRAME_TRACE
     frame_trace_.Reset();
     frame_work_ = {};
+    renderer_previous_ = {};
     frame_trace_saved_ = false;
 #endif
     vblank_thread_ = rex::system::object_ref<rex::system::XHostThread>(
@@ -1084,6 +1085,9 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
     if (renderer_ready_) {
       const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
           Clock::now().time_since_epoch()).count();
+      const auto current = renderer_.Telemetry();
+      frame_work_.renderer = armacham::Delta(current, renderer_previous_);
+      renderer_previous_ = current;
       frame_trace_.Record(swap, static_cast<uint64_t>(now),
                           vblanks_.load(std::memory_order_relaxed), frame_work_);
       frame_work_ = {};
@@ -1346,6 +1350,7 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
   // Only the ring thread records. Shutdown writes after joining that thread.
   armacham::FrameTrace frame_trace_;
   armacham::FrameWork frame_work_;
+  armacham::RendererWork renderer_previous_{};
   std::filesystem::path frame_trace_path_;
   bool frame_trace_saved_ = false;
 #endif

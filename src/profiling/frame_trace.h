@@ -4,12 +4,14 @@
 #include <cstdint>
 #include <ostream>
 #include <vector>
+#include "renderer_work.h"
 
 namespace armacham {
 struct FrameWork {
   uint64_t packets = 0, packet_words = 0, draws = 0, resolves = 0;
   uint64_t wait_calls = 0, wait_timeouts = 0, wait_us = 0;
   uint64_t pace_us = 0, swap_cpu_us = 0;
+  RendererWork renderer{};
 };
 class FrameTrace {
  public:
@@ -28,7 +30,9 @@ class FrameTrace {
   std::size_t Size() const { return samples_.size(); }
   void WriteCsv(std::ostream& out) const {
     out << "swap,elapsed_us,interval_us,vblank,packets,packet_words,draws,resolves,"
-           "wait_calls,wait_timeouts,wait_us,pace_us,swap_cpu_us\n";
+           "wait_calls,wait_timeouts,wait_us,pace_us,swap_cpu_us";
+    for (const auto* name : renderer_metric_names) out << ',' << name;
+    out << '\n';
     if (samples_.empty()) return;
     const auto start = samples_.front().timestamp_us;
     auto previous = start;
@@ -39,7 +43,9 @@ class FrameTrace {
           << ',' << sample.work.draws << ',' << sample.work.resolves
           << ',' << sample.work.wait_calls << ',' << sample.work.wait_timeouts
           << ',' << sample.work.wait_us << ',' << sample.work.pace_us
-          << ',' << sample.work.swap_cpu_us << '\n';
+          << ',' << sample.work.swap_cpu_us;
+      for (auto value : sample.work.renderer) out << ',' << value;
+      out << '\n';
       previous = sample.timestamp_us;
     }
   }

@@ -36,6 +36,11 @@ jobs:
           printf 'swap,elapsed_us,interval_us,vblank,packets,packet_words,draws,resolves,wait_calls,wait_timeouts,wait_us,pace_us,swap_cpu_us\n1,0,0,2,0,0,0,0,0,0,0,0,0\n2,33333,33333,4,20,80,10,2,3,1,80,500,200\n' > /tmp/extended.csv
           python3 tools/profiling/analyze-frame-trace.py /tmp/extended.csv > /tmp/extended.json
           python3 -c 'import json; x=json.load(open("/tmp/extended.json")); assert x["ring_work"]["draws"]["total"]==10 and x["ring_work"]["wait_us"]["p99"]==80'
+      - name: Validate renderer trace schema
+        run: |
+          printf 'swap,elapsed_us,interval_us,vblank,packets,packet_words,draws,resolves,wait_calls,wait_timeouts,wait_us,pace_us,swap_cpu_us,pipeline_hits,pipeline_pending,pipeline_requests,pipeline_builds,pipeline_build_us,shader_requests,shader_builds,shader_build_us,draw_skips,vertex_index_hash_bytes,vertex_upload_bytes,index_upload_bytes,texture_uploads,texture_upload_bytes,texture_hash_bytes,texture_pending,texture_resolved_hits\n1,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\n2,33333,33333,4,20,80,10,2,3,1,80,500,200,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7\n' > /tmp/renderer.csv
+          python3 tools/profiling/analyze-frame-trace.py /tmp/renderer.csv > /tmp/renderer.json
+          python3 -c 'import json; x=json.load(open("/tmp/renderer.json")); assert x["renderer_work"]["pipeline_hits"]["total"]==3 and x["renderer_work"]["texture_resolved_hits"]["total"]==7'
       - name: Check pinned SDK patch hashes
         run: |
           python3 - <<'PY'

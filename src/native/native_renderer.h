@@ -27,6 +27,9 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#ifdef ARMACHAM_FRAME_TRACE
+#include "profiling/renderer_work.h"
+#endif
 
 #include <rex/graphics/register_file.h>
 #include <rex/graphics/xenos.h>
@@ -125,6 +128,10 @@ class Renderer {
   void SetGammaRamp256(const uint32_t* entries);
 
   const RendererStats& stats() const { return stats_; }
+#ifdef ARMACHAM_FRAME_TRACE
+  // Call on the command ring thread only.
+  armacham::RendererWork Telemetry() const;
+#endif
   // Lets the draw recording thread catch up: the ring thread is about to wait.
   void KickRecorder();
   // Submits what has been recorded so far, so the GPU works while the ring

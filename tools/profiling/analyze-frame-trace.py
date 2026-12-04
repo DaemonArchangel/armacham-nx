@@ -33,6 +33,7 @@ def summarize(rows):
     }
     metrics = ("packets", "packet_words", "draws", "resolves", "wait_calls",
                "wait_timeouts", "wait_us", "pace_us", "swap_cpu_us")
+    renderer_metrics = ("pipeline_hits", "pipeline_pending", "pipeline_requests", "pipeline_builds", "pipeline_build_us", "shader_requests", "shader_builds", "shader_build_us", "draw_skips", "vertex_index_hash_bytes", "vertex_upload_bytes", "index_upload_bytes", "texture_uploads", "texture_upload_bytes", "texture_hash_bytes", "texture_pending", "texture_resolved_hits")
     present = [key for key in metrics if key in samples[0]]
     if present and len(present) != len(metrics):
         raise ValueError("incomplete extended trace schema")
@@ -43,6 +44,20 @@ def summarize(rows):
             if any(v < 0 for v in values):
                 raise ValueError("negative counter: " + key)
             result["ring_work"][key] = {
+                "total": sum(values), "mean": round(statistics.mean(values), 3),
+                "max": max(values),
+                "p99": sorted(values)[math.ceil(.99*len(values))-1],
+            }
+    renderer_present = [key for key in renderer_metrics if key in samples[0]]
+    if renderer_present and len(renderer_present) != len(renderer_metrics):
+        raise ValueError("incomplete renderer trace schema")
+    if renderer_present:
+        result["renderer_work"] = {}
+        for key in renderer_metrics:
+            values = [int(row[key]) for row in samples[1:]]
+            if any(v < 0 for v in values):
+                raise ValueError("negative counter: " + key)
+            result["renderer_work"][key] = {
                 "total": sum(values), "mean": round(statistics.mean(values), 3),
                 "max": max(values),
                 "p99": sorted(values)[math.ceil(.99*len(values))-1],

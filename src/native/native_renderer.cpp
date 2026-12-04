@@ -1625,6 +1625,12 @@ struct Renderer::Impl {
   std::vector<std::pair<uint64_t, VkPipeline>> pipelines_completed;
   std::atomic<uint32_t> pipelines_completed_count{0};
   bool pipeline_stop = false;
+#ifdef ARMACHAM_FRAME_TRACE
+  // All totals are ring-thread owned. Workers publish elapsed time under
+  // their existing completion locks, and the ring drains it with completions.
+  armacham::RendererWork telemetry{};
+  uint64_t pipeline_done_us = 0, shader_done_us = 0;
+#endif
 
   // --- Render targets ------------------------------------------------------------
 
@@ -2470,12 +2476,23 @@ bool Renderer::Impl::EnsureTranslated(VulkanShader::VulkanTranslation* translati
   DrainTranslations();
   auto state = translation_state.find(translation);
   if (state == translation_state.end()) {
+#ifdef ARMACHAM_FRAME_TRACE
+    ++telemetry[armacham::shader_requests];
+#endif
     if (!translation->shader().is_ucode_analyzed()) {
       translation->shader().AnalyzeUcode(disasm);
     }
     if (!REXCVAR_GET(nx_native_async_pipelines) || !translation_thread.joinable()) {
+#ifdef ARMACHAM_FRAME_TRACE
+      const auto start = std::chrono::steady_clock::now();
+#endif
       bool ok = translator->TranslateAnalyzedShader(*translation);
       if (ok) translation->GetOrCreateShaderModule();
+#ifdef ARMACHAM_FRAME_TRACE
+      ++telemetry[armacham::shader_builds];
+      telemetry[armacham::shader_build_us] += std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now() - start).count();
+#endif
       translation_state[translation] = 2;
       if (!ok) {
         REXLOG_ERROR("[native] Shader {:016X} did not translate",
@@ -2507,6 +2524,11 @@ void Renderer::Impl::DrainTranslations() {
   {
     std::lock_guard<std::mutex> lock(translation_mutex);
     done.swap(translations_done);
+#ifdef ARMACHAM_FRAME_TRACE
+    telemetry[armacham::shader_builds] += done.size();
+    telemetry[armacham::shader_build_us] += shader_done_us;
+    shader_done_us = 0;
+#endif
     translations_done_count.store(0, std::memory_order_release);
   }
   for (auto* t : done) {
@@ -2527,6 +2549,9 @@ void Renderer::Impl::TranslationThread() {
       translation = translation_jobs.front();
       translation_jobs.pop_front();
     }
+#ifdef ARMACHAM_FRAME_TRACE
+    const auto start = std::chrono::steady_clock::now();
+#endif
     if (worker_translator->TranslateAnalyzedShader(*translation)) {
       translation->GetOrCreateShaderModule();
     } else {
@@ -2534,6 +2559,10 @@ void Renderer::Impl::TranslationThread() {
                    translation->shader().ucode_data_hash());
     }
     std::lock_guard<std::mutex> lock(translation_mutex);
+#ifdef ARMACHAM_FRAME_TRACE
+    shader_done_us += std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - start).count();
+#endif
     translations_done.push_back(translation);
     translations_done_count.fetch_add(1, std::memory_order_release);
   }
@@ -2549,12 +2578,21 @@ VkPipeline Renderer::Impl::GetPipeline(const PipelineKey& key,
   uint64_t hash = XXH3_64bits(&key, sizeof(key));
   auto it = pipelines.find(hash);
   if (it != pipelines.end()) {
+#ifdef ARMACHAM_FRAME_TRACE
+    ++telemetry[armacham::pipeline_hits];
+#endif
     return it->second;
   }
   if (pending_pipelines.count(hash)) {
+#ifdef ARMACHAM_FRAME_TRACE
+    ++telemetry[armacham::pipeline_pending];
+#endif
     *pending_out = true;
     return VK_NULL_HANDLE;
   }
+#ifdef ARMACHAM_FRAME_TRACE
+    ++telemetry[armacham::pipeline_requests];
+#endif
   PipelineJob job;
   job.hash = hash;
   job.key = key;
@@ -2574,7 +2612,15 @@ VkPipeline Renderer::Impl::GetPipeline(const PipelineKey& key,
     *pending_out = true;
     return VK_NULL_HANDLE;
   }
+#ifdef ARMACHAM_FRAME_TRACE
+  const auto start = std::chrono::steady_clock::now();
+#endif
   VkPipeline pipeline = CreatePipeline(job);
+#ifdef ARMACHAM_FRAME_TRACE
+  ++telemetry[armacham::pipeline_builds];
+  telemetry[armacham::pipeline_build_us] += std::chrono::duration_cast<std::chrono::microseconds>(
+      std::chrono::steady_clock::now() - start).count();
+#endif
   if (pipeline) {
     ++stats().pipelines_created;
     last_pipeline_time = std::chrono::steady_clock::now();
@@ -2591,6 +2637,11 @@ void Renderer::Impl::DrainCompletedPipelines() {
   {
     std::lock_guard<std::mutex> lock(pipeline_mutex);
     done.swap(pipelines_completed);
+#ifdef ARMACHAM_FRAME_TRACE
+    telemetry[armacham::pipeline_builds] += done.size();
+    telemetry[armacham::pipeline_build_us] += pipeline_done_us;
+    pipeline_done_us = 0;
+#endif
     pipelines_completed_count.store(0, std::memory_order_release);
   }
   for (auto& [hash, pipeline] : done) {
@@ -2620,8 +2671,15 @@ void Renderer::Impl::PipelineThread() {
       job = pipeline_jobs.front();
       pipeline_jobs.pop_front();
     }
+#ifdef ARMACHAM_FRAME_TRACE
+    const auto start = std::chrono::steady_clock::now();
+#endif
     VkPipeline pipeline = CreatePipeline(job);
     std::lock_guard<std::mutex> lock(pipeline_mutex);
+#ifdef ARMACHAM_FRAME_TRACE
+    pipeline_done_us += std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - start).count();
+#endif
     pipelines_completed.emplace_back(job.hash, pipeline);
     pipelines_completed_count.fetch_add(1, std::memory_order_release);
   }
@@ -3579,6 +3637,10 @@ void Renderer::Impl::Draw(const uint32_t* immediate_indices, uint32_t immediate_
   // 10 layout, 11 descriptors, 12 geometry shader, 13 pipeline, 14 pass,
   // 15 immediate indices.
   auto skip = [&](uint32_t reason) {
+    (void)reason;
+#ifdef ARMACHAM_FRAME_TRACE
+    ++telemetry[armacham::draw_skips];
+#endif
   };
 
   auto initiator = r.Get<reg::VGT_DRAW_INITIATOR>();
@@ -3771,6 +3833,9 @@ void Renderer::Impl::Draw(const uint32_t* immediate_indices, uint32_t immediate_
       if (!out) {
         return skip(9);
       }
+#ifdef ARMACHAM_FRAME_TRACE
+      telemetry[armacham::index_upload_bytes] += uint64_t(draw_count) * index_size;
+#endif
       if (index_key.address) {
         AddRange(index_key, stream_head - VkDeviceSize(draw_count) * index_size);
       }
@@ -3889,6 +3954,9 @@ void Renderer::Impl::Draw(const uint32_t* immediate_indices, uint32_t immediate_
           uint8_t* out = Allocate(span.size, 16, span_offset, true, span.offset);
           if (!out) return skip(9);
           std::memcpy(out, span_source, span.size);
+#ifdef ARMACHAM_FRAME_TRACE
+          telemetry[armacham::vertex_upload_bytes] += span.size;
+#endif
           span_position = stream_head - span.size;
           AddRange(span_key, span_position);
         }
@@ -3909,6 +3977,9 @@ void Renderer::Impl::Draw(const uint32_t* immediate_indices, uint32_t immediate_
         uint8_t* out = Allocate(bytes, 16, range_offset);
         if (!out) return skip(9);
         std::memcpy(out, source, bytes);
+#ifdef ARMACHAM_FRAME_TRACE
+        telemetry[armacham::vertex_upload_bytes] += bytes;
+#endif
         range_position = stream_head - bytes;
         AddRange(range_key, range_position);
       }
@@ -6178,6 +6249,20 @@ void Renderer::Flush() {
 void Renderer::KickRecorder() {
   if (impl_) impl_->KickRecorder();
 }
+
+#ifdef ARMACHAM_FRAME_TRACE
+armacham::RendererWork Renderer::Telemetry() const {
+  auto result = impl_->telemetry;
+  result[armacham::vertex_index_hash_bytes] = impl_->vertex_hash_bytes;
+  const auto& texture = impl_->textures.stats();
+  result[armacham::texture_uploads] = texture.uploads;
+  result[armacham::texture_upload_bytes] = texture.upload_bytes;
+  result[armacham::texture_hash_bytes] = texture.hash_bytes;
+  result[armacham::texture_pending] = texture.pending;
+  result[armacham::texture_resolved_hits] = texture.resolved_hits;
+  return result;
+}
+#endif
 
 void Renderer::Shutdown() {
   if (impl_) {

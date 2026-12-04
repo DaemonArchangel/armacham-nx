@@ -69,3 +69,21 @@ application only; CI uses this mode and runs the SDK button mapping test.
 The SDK-dependent texture resolve comparison still requires its dependencies.
 
 Full NRO compilation and hardware measurement remain unverified.
+
+## Iteration 003: renderer workload and asynchronous compilation
+
+The extended trace now captures pipeline lookup hits (including cached failed
+handles), pending lookups, new requests, build attempts and wall-time; shader
+translation requests, attempts and wall-time; explicit draw skip paths;
+vertex/index bytes hashed and uploaded; texture uploads, hash bytes, pending
+lookups and resolve hits. Worker results are attributed to the interval in
+which the ring drains their completion queue, not necessarily the interval
+in which compilation started. Worker time can overlap ring and GPU work and
+must not be added to frame time. Pipeline map hits exclude the separate
+draw-state fast path. Explicit skip counts do not include every early
+return. Texture counts use existing ring-owned cache statistics. The
+analyzer remains backward compatible with previous trace formats.
+
+Normal builds retain their previous code paths. The host tests exercise
+the counter delta and CSV schema; the actual renderer integration still
+requires ARM64 compilation and physical Switch validation.
