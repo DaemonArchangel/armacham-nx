@@ -1,6 +1,9 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import tempfile
+import csv
+import copy
 
 ROOT = Path(__file__).resolve().parent
 
@@ -12,6 +15,7 @@ def load(name):
 
 trace = load("analyze-frame-trace")
 symbol = load("symbolize-stack-log")
+comparison = load("compare-traces")
 
 class AnalysisTests(unittest.TestCase):
     def test_hitches(self):
@@ -30,6 +34,45 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(trace.hitch_analysis(rows, 100)["metric_comparison"], {})
         with self.assertRaises(ValueError):
             trace.hitch_analysis(rows, float("nan"))
+
+    def test_matched_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            conditions = {k: "same" for k in comparison.CONDITIONS}
+            manifest = dict(start_s=0, duration_s=.2,
+                            builds=dict(baseline="old", candidate="new"), pairs=[])
+            for i in range(3):
+                pair = dict(id=str(i))
+                for role, interval in (("baseline", 50000), ("candidate", 25000)):
+                    filename = f"{i}-{role}.csv"
+                    with (root / filename).open("w", newline="") as f:
+                        writer = csv.writer(f)
+                        writer.writerow(("swap", "elapsed_us", "interval_us", "vblank"))
+                        writer.writerow((1, 0, 0, 0))
+                        for n in range(1, 10):
+                            writer.writerow((n+1, n*interval, interval, n))
+                    pair[role] = dict(build=manifest["builds"][role],
+                                      conditions=dict(conditions), csv=filename)
+                manifest["pairs"].append(pair)
+            report = comparison.compare(manifest, root)
+            self.assertEqual(report["pair_count"], 3)
+            self.assertEqual(report["summary"]["mean_swap_fps"]["paired_delta_median"], 20)
+            self.assertEqual(report["summary"]["p99_ms"]["paired_delta_median"], -25)
+            self.assertEqual(report["summary"]["p99_ms"]["improved_pairs"], 3)
+            bad = copy.deepcopy(manifest)
+            bad["pairs"][0]["candidate"]["conditions"]["gpu_mhz"] = 999
+            with self.assertRaisesRegex(ValueError, "unmatched conditions"):
+                comparison.compare(bad, root)
+            bad = copy.deepcopy(manifest)
+            bad["duration_s"] = 1
+            with self.assertRaisesRegex(ValueError, "capture ends"):
+                comparison.compare(bad, root)
+            bad = copy.deepcopy(manifest)
+            bad["pairs"][1]["candidate"]["csv"] = bad["pairs"][0]["candidate"]["csv"]
+            with self.assertRaisesRegex(ValueError, "trace reused"):
+                comparison.compare(bad, root)
+            with self.assertRaises(ValueError):
+                comparison.compare(dict(manifest, pairs=manifest["pairs"][:2]), root)
 
     def test_symbolization(self):
         s = symbol.Symbols(

@@ -199,3 +199,14 @@ function entries without claiming instruction-level mapping. Synthetic tests
 cover comparison, symbol aliases, symbol boundaries and missing _start.
 These changes await CI verification. No game input or hardware logs are
 available yet; no performance improvement is asserted.
+
+## Iteration 011: matched-run performance comparison
+
+Host validation passed at 89e5ab8d6ec30d7161173364b24492feb4521386.
+Added a repeated paired-trace comparator and example manifest. It enforces
+matching reported conditions, distinct build IDs, unique traces, identical
+CSV schemas and complete time windows, with a minimum of three pairs.
+It reports median paired FPS/frame-time/hitch-rate differences, their range,
+and how many pairs improve. No statistical significance or physical
+performance gain is claimed. Synthetic tests extend the existing analysis
+suite; new CI results and actual device captures are outstanding.

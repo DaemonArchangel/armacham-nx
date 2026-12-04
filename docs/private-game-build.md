@@ -59,3 +59,26 @@ python tools/profiling/symbolize-stack-log.py rex_perfil.log fear_nx.elf --nm aa
 ```
 Use the devkitA64 nm binary (full path if necessary). Do not use an ELF from
 a different configuration or commit.
+
+## Matched performance comparisons
+
+Copy tools/profiling/comparison-example.json alongside your traces and replace
+every placeholder with actual run metadata. Capture at least three independent
+baseline/candidate pairs with the same title, checkpoint and route, console,
+handheld/docked mode, actual clocks, settings, cache state, trace mode, PGO and
+driver. Alternate baseline and candidate runs to reduce order effects. Do not
+compare a cold cache with a warm cache or stack sampling against trace-only.
+The comparison window is relative to the first recorded swap; ensure the same
+gameplay segment is represented and capture long enough for the entire window.
+
+```sh
+python tools/profiling/compare-traces.py comparison.json > comparison-report.json
+```
+
+The tool rejects mismatched recorded conditions, reused traces, different
+schemas, incomplete windows and fewer than three pairs. It reports the median
+paired change, range of changes, improved pair count, and per-run metrics
+including p50/p95/p99/max frame intervals and hitch rates. It does not pool
+frames across unequal runs, assert statistical significance, or verify the
+accuracy of manually recorded conditions. Use the same driver/settings for
+code comparisons; separate experimental changes need an explicit new protocol.

@@ -1,0 +1,127 @@
+{
+  "start_s": 15,
+  "duration_s": 90,
+  "builds": {
+    "baseline": "baseline-commit-and-mode",
+    "candidate": "candidate-commit-and-mode"
+  },
+  "pairs": [
+    {
+      "id": "run-1",
+      "baseline": {
+        "build": "baseline-commit-and-mode",
+        "csv": "baseline-1.csv",
+        "conditions": {
+          "title": "FEAR",
+          "scene": "replace with matched checkpoint and path",
+          "device": "Switch OLED",
+          "mode": "handheld",
+          "cpu_mhz": "record actual",
+          "gpu_mhz": "record actual",
+          "memory_mhz": "record actual",
+          "cache_state": "warm",
+          "settings_sha256": "record actual",
+          "profile_mode": "trace",
+          "pgo_mode": "off",
+          "driver_sha256": "record actual"
+        }
+      },
+      "candidate": {
+        "build": "candidate-commit-and-mode",
+        "csv": "candidate-1.csv",
+        "conditions": {
+          "title": "FEAR",
+          "scene": "replace with matched checkpoint and path",
+          "device": "Switch OLED",
+          "mode": "handheld",
+          "cpu_mhz": "record actual",
+          "gpu_mhz": "record actual",
+          "memory_mhz": "record actual",
+          "cache_state": "warm",
+          "settings_sha256": "record actual",
+          "profile_mode": "trace",
+          "pgo_mode": "off",
+          "driver_sha256": "record actual"
+        }
+      }
+    },
+    {
+      "id": "run-2",
+      "baseline": {
+        "build": "baseline-commit-and-mode",
+        "csv": "baseline-2.csv",
+        "conditions": {
+          "title": "FEAR",
+          "scene": "replace with matched checkpoint and path",
+          "device": "Switch OLED",
+          "mode": "handheld",
+          "cpu_mhz": "record actual",
+          "gpu_mhz": "record actual",
+          "memory_mhz": "record actual",
+          "cache_state": "warm",
+          "settings_sha256": "record actual",
+          "profile_mode": "trace",
+          "pgo_mode": "off",
+          "driver_sha256": "record actual"
+        }
+      },
+      "candidate": {
+        "build": "candidate-commit-and-mode",
+        "csv": "candidate-2.csv",
+        "conditions": {
+          "title": "FEAR",
+          "scene": "replace with matched checkpoint and path",
+          "device": "Switch OLED",
+          "mode": "handheld",
+          "cpu_mhz": "record actual",
+          "gpu_mhz": "record actual",
+          "memory_mhz": "record actual",
+          "cache_state": "warm",
+          "settings_sha256": "record actual",
+          "profile_mode": "trace",
+          "pgo_mode": "off",
+          "driver_sha256": "record actual"
+        }
+      }
+    },
+    {
+      "id": "run-3",
+      "baseline": {
+        "build": "baseline-commit-and-mode",
+        "csv": "baseline-3.csv",
+        "conditions": {
+          "title": "FEAR",
+          "scene": "replace with matched checkpoint and path",
+          "device": "Switch OLED",
+          "mode": "handheld",
+          "cpu_mhz": "record actual",
+          "gpu_mhz": "record actual",
+          "memory_mhz": "record actual",
+          "cache_state": "warm",
+          "settings_sha256": "record actual",
+          "profile_mode": "trace",
+          "pgo_mode": "off",
+          "driver_sha256": "record actual"
+        }
+      },
+      "candidate": {
+        "build": "candidate-commit-and-mode",
+        "csv": "candidate-3.csv",
+        "conditions": {
+          "title": "FEAR",
+          "scene": "replace with matched checkpoint and path",
+          "device": "Switch OLED",
+          "mode": "handheld",
+          "cpu_mhz": "record actual",
+          "gpu_mhz": "record actual",
+          "memory_mhz": "record actual",
+          "cache_state": "warm",
+          "settings_sha256": "record actual",
+          "profile_mode": "trace",
+          "pgo_mode": "off",
+          "driver_sha256": "record actual"
+        }
+      }
+    }
+  ]
+}
