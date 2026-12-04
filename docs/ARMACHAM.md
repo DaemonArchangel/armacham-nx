@@ -162,3 +162,13 @@ through the normal SDK helper. It checks ELF architecture and the NRO magic.
 It does not load guest code, initialize the GPU or prove gameplay or Vulkan
 correctness. It is distinct from the game NRO, and no game files are needed.
 The corrected staging and new link job await CI verification.
+
+## Iteration 008: verified linking and on-device GPU smoke test
+
+All five jobs across the three workflows passed at 7535eb69308e48c4d09f546b541f67c63fe4f4f2.
+The NVK SDK and factory-only NRO artifacts were published in run 47376473775.
+The new probe now submits a 64 KiB buffer fill, checks 16,384 words after
+fence completion, and reads optional timestamp queries. It writes a flushed
+SD log and waits for Plus before exiting. See [gpu-probe.md](gpu-probe.md).
+The new probe is not yet compiled or physically tested. Game code generation
+and full game linking still require the supported original executable.
