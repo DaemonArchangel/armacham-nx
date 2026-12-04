@@ -145,3 +145,20 @@ The Rust nightly, pip packages and cargo-installed tools in the upstream
 Dockerfile remain floating; the recorded versions are provenance, not a
 claim of bit-for-bit reproducibility. The first driver CI run is unverified.
 The driver archive still needs a full link and hardware validation.
+
+## Iteration 007: NVK staging fix and shared-runtime link probe
+
+At 8f2470ceb8d66c312be1bbd6bd92ef88f1b3dc69, host and ARM64 workflows passed.
+NVK compiled and staged 1,577 validated AArch64 objects; both archive hashes
+passed. Artifact upload was skipped because the root-owned output directory
+prevented the host runner from writing image-id.txt. The corrected workflow
+creates the directory on the host and restores its ownership after staging.
+
+After driver artifact publication a separate native-link job downloads and
+checks the archives, prepares the full SDK, and builds a profiling-enabled
+asset-free NRO via ARMACHAM_LINK_PROBE. The executable references the real
+graphics-system factory and links the existing SDK runtime and driver
+through the normal SDK helper. It checks ELF architecture and the NRO magic.
+It does not load guest code, initialize the GPU or prove gameplay or Vulkan
+correctness. It is distinct from the game NRO, and no game files are needed.
+The corrected staging and new link job await CI verification.

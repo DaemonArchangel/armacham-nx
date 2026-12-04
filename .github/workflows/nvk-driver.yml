@@ -5,6 +5,8 @@ on:
       - 'patches/mesa-switch/**'
       - 'tools/switch/prepare-mesa.py'
       - 'tools/switch/stage-mesa-archive.py'
+      - 'src/native/link_probe.cpp'
+      - 'CMakeLists.txt'
       - '.github/workflows/nvk-driver.yml'
   workflow_dispatch:
 permissions:
@@ -31,6 +33,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The staging container runs as root. Create its output tree as the
+          # runner first so host-side provenance and artifact upload can write.
+          mkdir -p sdk/nvk/lib
           docker run --rm -v "$PWD:/fear-nx" -w /fear-nx devkitpro-mesa-rust-aarch64 bash -euo pipefail -c '
             mkdir -p sdk/nvk/lib
             python3 tools/switch/stage-mesa-archive.py \
@@ -47,6 +52,7 @@ jobs:
             sha256sum lib/libvulkan.a lib/libnak_rs.a > SHA256SUMS
             sha256sum -c SHA256SUMS
           '
+          sudo chown -R "$(id -u):$(id -g)" sdk/nvk
           docker image inspect devkitpro-mesa-rust-aarch64 --format '{{.Id}}' > sdk/nvk/image-id.txt
       - name: Upload only open-source driver build products
         uses: actions/upload-artifact@v4
@@ -58,3 +64,45 @@ jobs:
       - name: Remove build container
         if: always()
         run: docker rm -f mesa-switch-build || true
+  native-link:
+    needs: nvk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: armacham-nvk-sdk-${{ github.sha }}
+          path: sdk/nvk
+      - name: Verify downloaded driver archives
+        working-directory: sdk/nvk
+        run: sha256sum -c SHA256SUMS
+      - name: Prepare verified SDK
+        run: python3 tools/switch/setup-sdk.py
+      - name: Build pinned title toolchain
+        run: docker build -t armacham-switch-ci -f tools/switch/Dockerfile tools/switch
+      - name: Link asset-free profiling NRO
+        shell: bash
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project armacham-switch-ci bash -euo pipefail -c '
+            cmake -S . -B out/link-probe -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_TOOLCHAIN_FILE=/project/tools/switch/toolchain.cmake \
+              -DARMACHAM_LINK_PROBE=ON \
+              -DREXGLUE_SWITCH_NVK_SDK=/project/sdk/nvk \
+              -DREXGLUE_SWITCH_COMPILE_ONLY=OFF \
+              -DREXGLUE_BUILD_TESTS=OFF
+            cmake --build out/link-probe --parallel 3 --target armacham_link_probe
+            /opt/devkitpro/devkitA64/bin/aarch64-none-elf-readelf -h out/link-probe/armacham_link_probe | grep -E "Machine:.*AArch64"
+            test -s out/link-probe/armacham_link_probe.nro
+            test "$(dd if=out/link-probe/armacham_link_probe.nro bs=1 skip=16 count=4 status=none)" = NRO0
+          '
+      - name: Upload asset-free link probe
+        uses: actions/upload-artifact@v4
+        with:
+          name: armacham-link-probe-${{ github.sha }}
+          path: out/link-probe/armacham_link_probe.nro
+          if-no-files-found: error
+          retention-days: 14
