@@ -68,11 +68,15 @@ class Symbols:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
-    parser.add_argument("elf", type=Path)
+    parser.add_argument("elf", type=Path, nargs="?", help="matching unstripped ELF")
+    parser.add_argument("--symbols", type=Path, help="matching exported nm symbol table")
     parser.add_argument("--nm", default="aarch64-none-elf-nm")
     args = parser.parse_args()
-    listing = subprocess.check_output(
-        [args.nm, "-S", "-n", "--defined-only", str(args.elf)], text=True)
+    if (args.elf is None) == (args.symbols is None):
+        parser.error("provide exactly one ELF or --symbols table")
+    listing = (args.symbols.read_text(encoding="utf-8") if args.symbols else
+               subprocess.check_output(
+                   [args.nm, "-S", "-n", "--defined-only", str(args.elf)], text=True))
     symbols = Symbols(listing)
     print(symbols.annotate(args.log.read_text(encoding="utf-8", errors="replace")), end="")
 

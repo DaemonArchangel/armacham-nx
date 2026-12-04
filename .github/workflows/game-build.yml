@@ -138,6 +138,10 @@ jobs:
   game:
     if: needs.input-check.outputs.available == 'true'
     needs: [input-check, codegen-tool]
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.profiling) || '["trace","stack"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -145,7 +149,7 @@ jobs:
       ASSET_TAG: ${{ needs.input-check.outputs.asset_tag }}
       INPUT_KIND: ${{ needs.input-check.outputs.input_kind }}
       DRIVER_RUN: ${{ needs.input-check.outputs.driver_run }}
-      BUILD_MODE: ${{ inputs.profiling || 'trace' }}
+      BUILD_MODE: ${{ matrix.mode }}
       SOURCE_SHA: ${{ needs.input-check.outputs.source_sha }}
     steps:
       - uses: actions/checkout@v4
@@ -223,6 +227,8 @@ jobs:
               -DFEAR_PGO=off
             cmake --build out/game --parallel 3 --target fear_nx
             /opt/devkitpro/devkitA64/bin/aarch64-none-elf-readelf -h out/game/fear_nx | grep -E "Machine:.*AArch64"
+            /opt/devkitpro/devkitA64/bin/aarch64-none-elf-nm -S -n --defined-only out/game/fear_nx > out/game/fear_nx.symbols.txt
+            test -s out/game/fear_nx.symbols.txt
             test -s out/game/fear_nx.nro
             test "$(dd if=out/game/fear_nx.nro bs=1 skip=16 count=4 status=none)" = NRO0
           ' _ "$trace" "$stacks"
@@ -236,15 +242,17 @@ jobs:
           test -s out/game/fear_nx
           cp out/game/fear_nx.nro out/game-package/
           cp out/game/fear_nx out/game-package/fear_nx.elf
+          cp out/game/fear_nx.symbols.txt out/game-package/
+          cp sdk/nvk/SHA256SUMS out/game-package/driver-SHA256SUMS
           cp release/fear-nx.toml out/game-package/
           cp sdk/nvk/armacham-provenance.json out/game-package/
           printf '%s\n' "$SOURCE_SHA" "$BUILD_MODE" "$DRIVER_RUN" > out/game-package/build-info.txt
-          (cd out/game-package && sha256sum fear_nx.nro fear_nx.elf > SHA256SUMS && sha256sum -c SHA256SUMS)
+          (cd out/game-package && sha256sum fear_nx.nro fear_nx.elf fear_nx.symbols.txt fear-nx.toml driver-SHA256SUMS build-info.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
           ls -lh out/game-package
       - name: Upload game build and matching symbol ELF
         uses: actions/upload-artifact@v4
         with:
-          name: armacham-game-${{ inputs.profiling || 'trace' }}-${{ needs.input-check.outputs.source_sha }}
+          name: armacham-game-${{ matrix.mode }}-${{ needs.input-check.outputs.source_sha }}
           path: out/game-package/
           if-no-files-found: error
           retention-days: 7

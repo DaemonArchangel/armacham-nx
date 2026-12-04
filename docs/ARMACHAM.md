@@ -279,3 +279,20 @@ Host validation passed at 8261277. The separate exit-fix probe workflow
 The probe's orderly shutdown has not yet been retested on the console.
 The first full game NRO was built but not retained as a downloadable artifact;
 gameplay and performance remain unverified.
+
+## Iteration 017: first downloadable gameplay profiling build
+
+Both workflows and all five jobs passed at d5faa4d73816ba1a5e8e7fe0d62f3e32f8b37e38.
+Run 47413880529 published trace artifact 15884827758 (76,110,678 compressed
+bytes). The staging fix is verified. Hardware gameplay is not yet tested.
+
+Main game CI now builds trace and stack as independent matrix jobs, retaining
+manual single-mode dispatch. Both use one source SHA and driver selection;
+a failure in one does not cancel the other. Each artifact includes a
+matching sized nm symbol table and driver archive checksums, and package
+checksums cover the new metadata. The symbolizer accepts the exported
+table without a local devkitA64 installation. The SDK APM path is a no-op
+with the supplied gpu_mhz=0 setting. The stack sampler perturbs timing,
+so trace builds remain the FPS comparison baseline. See game-build.md for
+the first physical gameplay capture procedure. New CI and hardware tests
+remain outstanding; no game logic or renderer behavior changed.
