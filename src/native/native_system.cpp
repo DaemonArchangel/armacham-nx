@@ -224,6 +224,7 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
     }
 #ifdef ARMACHAM_FRAME_TRACE
     frame_trace_.Reset();
+    frame_trace_saved_ = false;
 #endif
     vblank_thread_ = rex::system::object_ref<rex::system::XHostThread>(
         new rex::system::XHostThread(kernel_state_, 128 * 1024, 0, [this]() { return VblankLoop(); }));

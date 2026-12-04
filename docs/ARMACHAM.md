@@ -20,8 +20,8 @@ Do not reuse original game hook addresses without independent validation.
 ## Iteration 001: baseline
 
 - Host CI runs standalone renderer/math/trace tests and SDK patch integrity
-  checks. The SDK-dependent button binding test and ARM64 build are not yet
-  covered. Green host CI is not proof of Horizon runtime compatibility.
+  checks. The SDK-dependent button binding and resolve-layout tests and ARM64
+  build are not yet covered. Green host CI is not proof of Horizon runtime compatibility.
 - ARMACHAM_FRAME_TRACE=ON adds a bounded 18,000-swap recorder to the
   native Vulkan command ring. Release builds leave it compiled out.
 - Build following building.md, adding -DARMACHAM_FRAME_TRACE=ON to CMake
