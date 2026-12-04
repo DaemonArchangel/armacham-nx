@@ -143,3 +143,19 @@ docker stop mesa-stage
 Point `REXGLUE_SWITCH_NVK_SDK` to `sdk/nvk`, the directory containing `lib/`.
 Keep SDK archives out of Git. Rebuild the NRO after changing the driver and
 test it on a Switch.
+
+## Automated Linux CI build
+
+The Armacham NVK driver build workflow automates the recipe above on a
+GitHub-hosted Ubuntu runner, without any game data. It applies the eight
+patches to a fresh checkout using `python3 tools/switch/prepare-mesa.py`,
+pins the devkitPro image digest already used by the title toolchain, and
+limits Make, Ninja and Cargo parallelism to three. It runs the patched
+Mesa build script and stages the two libraries under `sdk/nvk/lib/`.
+
+A successful run publishes an NVK SDK artifact with archive checksums,
+patched tree identity, toolchain version information and a Rust archive
+member list. Verify `sha256sum -c SHA256SUMS` from the extracted SDK root
+before using it. The archive is not a linked NRO. The upstream Dockerfile
+still fetches floating Rust nightly and Python/Cargo tooling, so the
+recorded provenance does not imply deterministic rebuilds.

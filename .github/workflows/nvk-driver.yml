@@ -1,0 +1,60 @@
+name: Armacham NVK driver build
+on:
+  push:
+    paths:
+      - 'patches/mesa-switch/**'
+      - 'tools/switch/prepare-mesa.py'
+      - 'tools/switch/stage-mesa-archive.py'
+      - '.github/workflows/nvk-driver.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: armacham-nvk-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  nvk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and patch pinned Mesa source
+        run: python3 tools/switch/prepare-mesa.py
+      - name: Build NVK toolchain
+        run: docker build -f third_party/mesa-switch/Docker.rust -t devkitpro-mesa-rust-aarch64 third_party/mesa-switch
+      - name: Compile Mesa/NVK for Switch
+        working-directory: third_party/mesa-switch
+        run: bash build-switch-p8.sh
+      - name: Stage and verify driver archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/fear-nx" -w /fear-nx devkitpro-mesa-rust-aarch64 bash -euo pipefail -c '
+            mkdir -p sdk/nvk/lib
+            python3 tools/switch/stage-mesa-archive.py \
+              third_party/mesa-switch/builddir-switch/src/nouveau/vulkan/libvulkan.a \
+              sdk/nvk/lib/libvulkan.a \
+              --ranlib /opt/devkitpro/devkitA64/bin/aarch64-none-elf-ranlib
+            cp third_party/mesa-switch/builddir-switch/src/nouveau/compiler/libnak_rs.a sdk/nvk/lib/
+            test -s sdk/nvk/lib/libnak_rs.a
+            /opt/devkitpro/devkitA64/bin/aarch64-none-elf-ar t sdk/nvk/lib/libnak_rs.a > sdk/nvk/nak-members.txt
+            test -s sdk/nvk/nak-members.txt
+            cp third_party/mesa-switch/armacham-provenance.json sdk/nvk/
+            { rustc --version --verbose; cargo --version; meson --version; /opt/devkitpro/devkitA64/bin/aarch64-none-elf-gcc --version; } > sdk/nvk/toolchain.txt
+            cd sdk/nvk
+            sha256sum lib/libvulkan.a lib/libnak_rs.a > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          '
+          docker image inspect devkitpro-mesa-rust-aarch64 --format '{{.Id}}' > sdk/nvk/image-id.txt
+      - name: Upload only open-source driver build products
+        uses: actions/upload-artifact@v4
+        with:
+          name: armacham-nvk-sdk-${{ github.sha }}
+          path: sdk/nvk/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove build container
+        if: always()
+        run: docker rm -f mesa-switch-build || true

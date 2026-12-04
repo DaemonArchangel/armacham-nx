@@ -125,3 +125,23 @@ The Switch compile workflow prepares the pinned SDK and submodules, builds
 the existing pinned toolchain Dockerfile, builds the eight native objects,
 and checks their ELF architecture. Its CI results remain to be verified.
 Full asset-backed builds still require a legitimate XEX and NVK archives.
+
+## Iteration 006: driver CI and verified ARM64 renderer
+
+Iteration 005 passed both workflows at c1a7b836b7718d61ea570d61d113a0ed6ff7c4f1.
+All eight native objects were compiled as AArch64, in release and trace modes.
+This validates the actual renderer integration at compile time, not link or
+runtime behavior.
+
+The separate NVK driver workflow builds the documented pinned Mesa revision
+and eight patches in Linux Docker, using the existing Switch toolchain base
+digest. It stages the merged Vulkan archive with the existing AArch64 object
+validator and records the Rust archive member list, archive SHA-256 hashes,
+patch checksums and toolchain versions. Only open-source driver build outputs
+are uploaded; no game data or translated code. Driver CI runs on changes to
+the driver recipe or patches and on manual dispatch, not every renderer edit.
+
+The Rust nightly, pip packages and cargo-installed tools in the upstream
+Dockerfile remain floating; the recorded versions are provenance, not a
+claim of bit-for-bit reproducibility. The first driver CI run is unverified.
+The driver archive still needs a full link and hardware validation.
