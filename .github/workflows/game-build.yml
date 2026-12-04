@@ -6,6 +6,7 @@ on:
       - 'src/**'
       - 'CMakeLists.txt'
       - 'fear_xbox360_manifest.toml'
+      - 'ci-input/**'
       - 'tools/switch/**'
       - 'patches/native-vulkan/**'
       - 'patches/mesa-switch/**'
@@ -45,6 +46,7 @@ jobs:
     outputs:
       available: ${{ steps.discover.outputs.available }}
       asset_tag: ${{ steps.discover.outputs.asset_tag }}
+      input_kind: ${{ steps.discover.outputs.input_kind }}
       source_sha: ${{ steps.discover.outputs.source_sha }}
       driver_run: ${{ steps.discover.outputs.driver_run }}
     env:
@@ -63,6 +65,18 @@ jobs:
           fi
           [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
           echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
+          # Prefer a directly uploaded, explicitly authorized repository input.
+          # Directory metadata avoids reading the large binary through the API.
+          input_kind=release
+          if entries="$(gh api "repos/$GITHUB_REPOSITORY/contents/ci-input?ref=$source_sha" 2>/tmp/input-error)"; then
+            if jq -e 'any(.[]; .name == "default.xex" and .type == "file" and .size == 19251200)' <<< "$entries" >/dev/null; then
+              input_kind=repository
+            fi
+          elif ! grep -q 'HTTP 404' /tmp/input-error; then
+            cat /tmp/input-error >&2
+            exit 1
+          fi
+          if [[ "$input_kind" == release ]]; then
           tag_encoded="$(jq -rn --arg tag "$ASSET_TAG" '$tag|@uri')"
           if ! release="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag_encoded" 2>/tmp/release-error)"; then
             if [[ "$GITHUB_EVENT_NAME" == push ]] && grep -q 'HTTP 404' /tmp/release-error; then
@@ -82,6 +96,8 @@ jobs:
             echo "The input release must contain the supported default.xex." >&2
             exit 1
           fi
+          fi
+          echo "input_kind=$input_kind" >> "$GITHUB_OUTPUT"
           candidates="$REQUESTED_DRIVER_RUN"
           if [[ -z "$candidates" ]]; then
             candidates="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/nvk-driver.yml/runs?branch=main&status=success&per_page=20" --jq '.workflow_runs[].id')"
@@ -127,6 +143,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       ASSET_TAG: ${{ needs.input-check.outputs.asset_tag }}
+      INPUT_KIND: ${{ needs.input-check.outputs.input_kind }}
       DRIVER_RUN: ${{ needs.input-check.outputs.driver_run }}
       BUILD_MODE: ${{ inputs.profiling || 'trace' }}
       SOURCE_SHA: ${{ needs.input-check.outputs.source_sha }}
@@ -140,7 +157,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p assets
-          gh release download "$ASSET_TAG" --repo "$GITHUB_REPOSITORY" --pattern default.xex --dir assets
+          case "$INPUT_KIND" in
+            repository) cp ci-input/default.xex assets/default.xex ;;
+            release) gh release download "$ASSET_TAG" --repo "$GITHUB_REPOSITORY" --pattern default.xex --dir assets ;;
+            *) echo "Unknown game input source" >&2; exit 1 ;;
+          esac
           printf '%s  %s\n' e7fccdf6dd57bb58d10efbdd0b2ca567b8cece5b6a3fc696c7fca879aaea2792 assets/default.xex | sha256sum -c -
       - name: Verify driver run and download its SDK artifact
         shell: bash

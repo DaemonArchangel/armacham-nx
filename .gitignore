@@ -56,3 +56,6 @@ __pycache__/
 /docs/renderer-correctness-audit.md
 /docs/deko3d-dante-optimization-audit.md
 /docs/deko3d-nfsmw-audit.md
+
+# Explicit optional CI input; never unignore other game executables.
+!/ci-input/default.xex

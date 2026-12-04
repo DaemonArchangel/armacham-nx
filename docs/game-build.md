@@ -93,3 +93,13 @@ committed or uploaded by the assistant. The owner must supply the
 same-repository release asset. The game workflow also compares the downloaded
 driver artifact's recorded Mesa base and eight patch hashes with the current
 source before linking.
+
+## Alternative input without a release
+
+If the release interface is unavailable, the same main workflow also accepts
+`ci-input/default.xex` uploaded as a regular repository file. Open the
+ci-input directory, use Add file / Upload files, and commit to main. The
+workflow checks file metadata before starting and the exact SHA-256 before
+codegen. This option is only for an executable you have permission to
+redistribute: it becomes public and remains in Git history. Release assets
+are still supported, and no new private repository is required.

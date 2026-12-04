@@ -247,3 +247,15 @@ workflow. The owner must supply the release asset if authorized to distribute
 it. No full game build or release has been created yet.
 Host/codegen passed at 7e89510; ARM64 and NVK were running when checked.
 See [game-build.md](game-build.md).
+
+## Iteration 014: direct repository input alternative
+
+At 07a702a the host, input discovery and codegen checks passed; the actual
+game job skipped because no release asset existed. The owner reported
+that the release input method did not work. The workflow now also accepts
+ci-input/default.xex at the exact selected main revision, validates the
+file size in preflight and the existing SHA-256 before generation. Pushes
+to ci-input trigger game CI. Only that exact path is exempted from the
+XEX ignore rule. No executable was uploaded by the assistant. The
+repository is public; use this option only with redistribution permission.
+The new input path awaits CI and an actual uploaded file.
