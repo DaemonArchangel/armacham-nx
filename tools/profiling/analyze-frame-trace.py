@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize a bounded Armacham swap trace; not display scanout or GPU time."""
+"""Summarize a bounded Armacham swap trace; swap intervals and optional observed GPU submission spans, not display scanout."""
 import argparse
 import csv
 import json
@@ -62,6 +62,25 @@ def summarize(rows):
                 "max": max(values),
                 "p99": sorted(values)[math.ceil(.99*len(values))-1],
             }
+    submission_metrics = ("queue_submits", "queue_submit_errors", "gpu_samples", "gpu_span_ns", "gpu_query_misses", "fence_wait_calls", "fence_wait_us", "fence_wait_errors", "record_drain_us", "upload_wait_us", "stream_pressure_events")
+    submission_present = [key for key in submission_metrics if key in samples[0]]
+    if submission_present and len(submission_present) != len(submission_metrics):
+        raise ValueError("incomplete submission trace schema")
+    if submission_present:
+        result["submission_work"] = {}
+        for key in submission_metrics:
+            values = [int(row[key]) for row in samples[1:]]
+            if any(v < 0 for v in values):
+                raise ValueError("negative counter: " + key)
+            result["submission_work"][key] = {
+                "total": sum(values), "mean": round(statistics.mean(values), 3),
+                "max": max(values),
+                "p99": sorted(values)[math.ceil(.99*len(values))-1],
+            }
+        count = result["submission_work"]["gpu_samples"]["total"]
+        result["mean_observed_gpu_span_ms"] = (
+            result["submission_work"]["gpu_span_ns"]["total"] / count / 1e6
+            if count else None)
     return result
 
 def main():

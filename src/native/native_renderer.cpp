@@ -580,6 +580,10 @@ struct Renderer::Impl {
     VkCommandBuffer setup = VK_NULL_HANDLE;
     VkCommandBuffer main = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
+#ifdef ARMACHAM_FRAME_TRACE
+    VkQueryPool timing_pool = VK_NULL_HANDLE;
+    bool timing_submitted = false;
+#endif
     bool pending = false;
     uint64_t number = 0;
     uint64_t frame = 0;
@@ -1240,13 +1244,41 @@ struct Renderer::Impl {
   }
 
   void Completed(Submission& s) {
+#ifdef ARMACHAM_FRAME_TRACE
+    if (s.timing_submitted) {
+      uint64_t ticks[2]{};
+      // Existing fence completion guarantees the submission is finished. Never
+      // introduce a query wait, and count unavailable results explicitly.
+      if (timing_read(vk, s.timing_pool, 0, 2, sizeof(ticks), ticks,
+                      sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+        ++telemetry[armacham::gpu_samples];
+        telemetry[armacham::gpu_span_ns] += armacham::TimestampNanoseconds(
+            ticks[0], ticks[1], timestamp_bits, timestamp_period_ns);
+      } else {
+        ++telemetry[armacham::gpu_query_misses];
+      }
+      s.timing_submitted = false;
+    }
+#endif
     s.pending = false;
     UpdateCompletedFrame();
   }
 
   void WaitSubmission(Submission& s) {
     if (s.pending) {
+#ifdef ARMACHAM_FRAME_TRACE
+      const auto start = std::chrono::steady_clock::now();
+      ++telemetry[armacham::fence_wait_calls];
+      const VkResult result = dfn().vkWaitForFences(vk, 1, &s.fence, VK_TRUE, UINT64_MAX);
+      telemetry[armacham::fence_wait_us] += std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now() - start).count();
+      if (result != VK_SUCCESS) {
+        ++telemetry[armacham::fence_wait_errors];
+        s.timing_submitted = false;
+      }
+#else
       dfn().vkWaitForFences(vk, 1, &s.fence, VK_TRUE, UINT64_MAX);
+#endif
       Completed(s);
     }
   }
@@ -1291,6 +1323,12 @@ struct Renderer::Impl {
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     dfn().vkBeginCommandBuffer(s.setup, &begin);
     dfn().vkBeginCommandBuffer(s.main, &begin);
+#ifdef ARMACHAM_FRAME_TRACE
+    if (s.timing_pool) {
+      timing_reset(s.setup, s.timing_pool, 0, 2);
+      timing_write(s.setup, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, s.timing_pool, 0);
+    }
+#endif
     if (!null_images_initialized) {
       textures.InitializeNullImages(s.setup);
       null_images_initialized = true;
@@ -1323,10 +1361,24 @@ struct Renderer::Impl {
     if (!recording) {
       return;
     }
+#ifdef ARMACHAM_FRAME_TRACE
+    auto wait_start = std::chrono::steady_clock::now();
+#endif
     DrainRecorder();
+#ifdef ARMACHAM_FRAME_TRACE
+    telemetry[armacham::record_drain_us] += std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - wait_start).count();
+#endif
     EndPass();
     // The setup command buffer copies staging data the upload worker fills.
+#ifdef ARMACHAM_FRAME_TRACE
+    wait_start = std::chrono::steady_clock::now();
+#endif
     textures.WaitForUploads();
+#ifdef ARMACHAM_FRAME_TRACE
+    telemetry[armacham::upload_wait_us] += std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - wait_start).count();
+#endif
     // Keep pending render/resolve dependencies across submissions. Queue order
     // alone does not make writes visible to later commands.
     Submission& s = current();
@@ -1348,6 +1400,10 @@ struct Renderer::Impl {
         if (head_size) flush(0, head_size);
       }
     }
+#ifdef ARMACHAM_FRAME_TRACE
+    if (s.timing_pool)
+      timing_write(s.main, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.timing_pool, 1);
+#endif
     dfn().vkEndCommandBuffer(s.setup);
     dfn().vkEndCommandBuffer(s.main);
     VkCommandBuffer buffers[] = {s.setup, s.main};
@@ -1357,7 +1413,17 @@ struct Renderer::Impl {
     submit.pCommandBuffers = buffers;
     {
       auto queue = device->AcquireQueue(device->queue_family_graphics_compute(), 0);
-      if (dfn().vkQueueSubmit(queue.queue(), 1, &submit, s.fence) != VK_SUCCESS) {
+      const VkResult submit_result = dfn().vkQueueSubmit(queue.queue(), 1, &submit, s.fence);
+#ifdef ARMACHAM_FRAME_TRACE
+      if (submit_result == VK_SUCCESS) {
+        ++telemetry[armacham::queue_submits];
+        s.timing_submitted = s.timing_pool != VK_NULL_HANDLE;
+      } else {
+        ++telemetry[armacham::queue_submit_errors];
+        s.timing_submitted = false;
+      }
+#endif
+      if (submit_result != VK_SUCCESS) {
         REXLOG_ERROR("[native] vkQueueSubmit failed");
       }
     }
@@ -1454,6 +1520,9 @@ struct Renderer::Impl {
     }
     // The current submission itself must not wrap onto what it still reads.
     if (end - current().stream_oldest > kStreamSize) {
+#ifdef ARMACHAM_FRAME_TRACE
+      ++telemetry[armacham::stream_pressure_events];
+#endif
       Submit();
       WaitSubmission(submissions[submission_number % kSubmissionSlots]);
       BeginRecording();
@@ -1474,6 +1543,9 @@ struct Renderer::Impl {
     }
     for (Submission& s : submissions) {
       if (&s != &current() && s.pending && end - s.stream_oldest > kStreamSize) {
+#ifdef ARMACHAM_FRAME_TRACE
+        ++telemetry[armacham::stream_pressure_events];
+#endif
         WaitSubmission(s);
       }
     }
@@ -1630,6 +1702,13 @@ struct Renderer::Impl {
   // their existing completion locks, and the ring drains it with completions.
   armacham::RendererWork telemetry{};
   uint64_t pipeline_done_us = 0, shader_done_us = 0;
+  uint32_t timestamp_bits = 0;
+  double timestamp_period_ns = 0;
+  PFN_vkCreateQueryPool timing_create = nullptr;
+  PFN_vkDestroyQueryPool timing_destroy = nullptr;
+  PFN_vkCmdResetQueryPool timing_reset = nullptr;
+  PFN_vkCmdWriteTimestamp timing_write = nullptr;
+  PFN_vkGetQueryPoolResults timing_read = nullptr;
 #endif
 
   // --- Render targets ------------------------------------------------------------
@@ -1833,6 +1912,28 @@ bool Renderer::Impl::Initialize() {
                               writes, 0, nullptr);
 
   // Submissions.
+#ifdef ARMACHAM_FRAME_TRACE
+  // Query the actual queue family, not just the device-wide capability.
+  const auto& instance_functions = device->vulkan_instance()->functions();
+  VkPhysicalDeviceProperties timing_properties{};
+  instance_functions.vkGetPhysicalDeviceProperties(device->physical_device(), &timing_properties);
+  uint32_t family_count = 0;
+  instance_functions.vkGetPhysicalDeviceQueueFamilyProperties(
+      device->physical_device(), &family_count, nullptr);
+  std::vector<VkQueueFamilyProperties> families(family_count);
+  if (family_count) instance_functions.vkGetPhysicalDeviceQueueFamilyProperties(
+      device->physical_device(), &family_count, families.data());
+  const uint32_t family = device->queue_family_graphics_compute();
+  timestamp_bits = family < family_count ? families[family].timestampValidBits : 0;
+  timestamp_period_ns = timing_properties.limits.timestampPeriod;
+  timing_create = reinterpret_cast<PFN_vkCreateQueryPool>(get_proc(vk, "vkCreateQueryPool"));
+  timing_destroy = reinterpret_cast<PFN_vkDestroyQueryPool>(get_proc(vk, "vkDestroyQueryPool"));
+  timing_reset = reinterpret_cast<PFN_vkCmdResetQueryPool>(get_proc(vk, "vkCmdResetQueryPool"));
+  timing_write = reinterpret_cast<PFN_vkCmdWriteTimestamp>(get_proc(vk, "vkCmdWriteTimestamp"));
+  timing_read = reinterpret_cast<PFN_vkGetQueryPoolResults>(get_proc(vk, "vkGetQueryPoolResults"));
+  if (!timing_create || !timing_destroy || !timing_reset || !timing_write || !timing_read ||
+      timestamp_bits > 64 || !(timestamp_period_ns > 0)) timestamp_bits = 0;
+#endif
   for (Submission& s : submissions) {
     VkCommandPoolCreateInfo command_pool = {};
     command_pool.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -1862,7 +1963,30 @@ bool Renderer::Impl::Initialize() {
     if (dfn().vkCreateFence(vk, &fence, nullptr, &s.fence) != VK_SUCCESS) {
       return false;
     }
+#ifdef ARMACHAM_FRAME_TRACE
+    if (timestamp_bits) {
+      VkQueryPoolCreateInfo timing_info{};
+      timing_info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+      timing_info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+      timing_info.queryCount = 2;
+      VkQueryPool pool = VK_NULL_HANDLE;
+      if (timing_create(vk, &timing_info, nullptr, &pool) == VK_SUCCESS)
+        s.timing_pool = pool;
+      else
+        timestamp_bits = 0;
+    }
+#endif
   }
+#ifdef ARMACHAM_FRAME_TRACE
+  if (!timestamp_bits) {
+    for (Submission& s : submissions) {
+      if (s.timing_pool) timing_destroy(vk, s.timing_pool, nullptr);
+      s.timing_pool = VK_NULL_HANDLE;
+    }
+  }
+  REXLOG_INFO("[armacham] GPU timestamps: {} (bits {}, nominal ns/tick {})",
+              timestamp_bits ? "enabled" : "unavailable", timestamp_bits, timestamp_period_ns);
+#endif
 
   VkPipelineCacheCreateInfo cache_info = {};
   cache_info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
@@ -2381,6 +2505,9 @@ void Renderer::Impl::Shutdown() {
       dfn().vkDestroyDescriptorPool(vk, pool, nullptr);
     }
     s.descriptor_pools.clear();
+#ifdef ARMACHAM_FRAME_TRACE
+    if (s.timing_pool) timing_destroy(vk, s.timing_pool, nullptr);
+#endif
     if (s.fence) dfn().vkDestroyFence(vk, s.fence, nullptr);
     if (s.pool) dfn().vkDestroyCommandPool(vk, s.pool, nullptr);
     if (s.main_pool) dfn().vkDestroyCommandPool(vk, s.main_pool, nullptr);

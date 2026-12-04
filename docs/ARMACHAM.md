@@ -87,3 +87,24 @@ analyzer remains backward compatible with previous trace formats.
 Normal builds retain their previous code paths. The host tests exercise
 the counter delta and CSV schema; the actual renderer integration still
 requires ARM64 compilation and physical Switch validation.
+
+## Iteration 004: GPU submission spans and synchronization
+
+Optional profiling builds allocate two timestamp queries per existing submission
+slot, if the graphics queue advertises valid timestamp bits and all entry
+points and pools are available. Reset and start are recorded in setup, end
+after the main command buffer's render pass and recorder drain. Results are
+read only after the existing fence completes, without query WAIT flags.
+Timestamp subtraction handles queue-specific wraparound. Pool allocation
+failure disables GPU queries without disabling CPU telemetry.
+
+Submission metrics include successful/failed submits, completed query
+samples/misses, nominal GPU span nanoseconds, fence wait calls/time/errors,
+recorder drain and texture upload wait times, and stream pressure events.
+GPU spans are attributed to the interval in which their fence is observed;
+they may overlap and are not per-frame GPU busy time or display scanout.
+The NVK timestamp period needs device calibration. Zero samples mean no
+usable observation, not zero GPU work. Shutdown-only completions can be absent
+from the trace. No changes to existing submission error recovery in this pass.
+The analyzer accepts earlier CSV schemas and reports mean observed GPU span
+only when samples exist. ARM64 and physical device validation are pending.
